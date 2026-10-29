@@ -10,6 +10,7 @@ use std::{
 
 use chrono::{DateTime, Datelike, Local, TimeZone};
 use mail_parser::{Address, Message, MessageParser, MimeHeaders, PartType};
+use base64::Engine;
 use serde::Serialize;
 
 /// Evolution (Flatpak) keeps POP mail here; `GLASSMAIL_MAILDIR` overrides it.
@@ -45,6 +46,8 @@ pub struct Full {
     to: String,
     date: String,
     html: Option<String>,
+    /// The HTML asks for pictures from the internet (blocked until allowed).
+    remote_images: bool,
     text: Option<String>,
     attachments: Vec<Attachment>,
 }
@@ -134,15 +137,32 @@ pub fn get(folder: &str, id: &str) -> Result<Full, String> {
     let timestamp = msg.date().map(|d| d.to_timestamp()).unwrap_or_default();
     // Only a real text/html part counts as HTML; mail-parser would otherwise
     // convert a plain-text body to HTML for us.
-    let html = msg.html_part(0).and_then(|p| match &p.body {
+    let mut html = msg.html_part(0).and_then(|p| match &p.body {
         PartType::Html(h) => Some(h.to_string()),
         _ => None,
     });
+    let remote_images = html.as_deref().is_some_and(asks_for_remote_images);
+    // Pictures sent inside the message (`cid:` links) are part of it, not
+    // attachments: inline them as data URLs and leave them off the list.
+    let mut inline = Vec::new();
+    if let Some(h) = html.as_mut() {
+        for (i, part) in msg.attachments().enumerate() {
+            let Some(cid) = part.content_id().map(|c| c.trim_matches(['<', '>'])) else { continue };
+            let link = format!("cid:{cid}");
+            let Some(mime) = image_type(part) else { continue };
+            if !cid.is_empty() && h.contains(&link) {
+                let data = format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(part.contents()));
+                *h = h.replace(&link, &data);
+                inline.push(i);
+            }
+        }
+    }
     let text = if html.is_none() { msg.body_text(0).map(|t| t.into_owned()) } else { None };
     let attachments = msg
         .attachments()
-        .filter(|p| !p.is_message() || p.attachment_name().is_some())
-        .map(|p| Attachment {
+        .enumerate()
+        .filter(|(i, p)| !inline.contains(i) && (!p.is_message() || p.attachment_name().is_some()))
+        .map(|(_, p)| Attachment {
             name: p.attachment_name().unwrap_or("Untitled").to_string(),
             size: p.len(),
         })
@@ -155,9 +175,27 @@ pub fn get(folder: &str, id: &str) -> Result<Full, String> {
         to: addresses(msg.to()),
         date: long_date(timestamp),
         html,
+        remote_images,
         text,
         attachments,
     })
+}
+
+/// Does the HTML load pictures or backgrounds from the network?
+fn asks_for_remote_images(html: &str) -> bool {
+    let h = html.to_ascii_lowercase();
+    ["src=\"http", "src='http", "src=http", "background=\"http", "background='http", "url(http", "url('http", "url(\"http"]
+        .iter()
+        .any(|p| h.contains(p))
+}
+
+/// `image/png` and the like for a picture part; None for anything else, so
+/// only pictures are ever inlined.
+fn image_type(part: &mail_parser::MessagePart) -> Option<String> {
+    let ct = part.content_type()?;
+    let sub = ct.subtype()?;
+    (ct.ctype().eq_ignore_ascii_case("image") && sub.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c)))
+        .then(|| format!("image/{}", sub.to_ascii_lowercase()))
 }
 
 /// Adds and removes flags (`S` seen, `F` flagged) by renaming the message
@@ -330,6 +368,13 @@ mod tests {
                     full.attachments.len()
                 );
             }
+            let (mut inline, mut remote) = (0, 0);
+            for m in &list {
+                let full = get(&f.name, &m.id).unwrap();
+                inline += full.html.as_deref().map_or(0, |h| h.matches("data:image/").count());
+                remote += full.remote_images as usize;
+            }
+            println!("  inline pictures: {inline}, messages with remote pictures: {remote}");
         }
     }
 }

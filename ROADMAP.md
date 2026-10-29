@@ -12,7 +12,10 @@ name, which every Maildir client reads, so read/unread and flags already work in
 - [x] Search as you type: word starts, any case, no diacritics needed; sender hits first
 - [x] Opening a message marks it read; `u` toggles unread, `s` toggles the flag
 - [x] Keyboard: ↑/↓ or j/k through the list, `/` search, Esc clears it
-- [x] HTML mail in a sandboxed frame: no scripts, no remote content; follows the dark theme, with a switch back to the original colours
+- [x] HTML mail in a sandboxed frame without scripts; follows the dark theme, with a switch back to the original colours
+- [x] Pictures sent inside a message show in place, not as attachments
+- [x] Pictures from the internet are blocked (they tell the sender you opened it) until you choose "Load pictures" or "Always for this sender"
+- [x] Icon buttons say what they do, and their key, on hover
 - [x] Looks like your desktop: Omarchy theme colours and wallpaper, Hyprland corners and gaps, the system monospace font; its own palette elsewhere
 - [x] Glass only on navigation (sidebar, action bar); mail on solid ground
 - [x] Picks up new mail and theme changes every minute
@@ -30,16 +33,27 @@ name, which every Maildir client reads, so read/unread and flags already work in
 - [ ] Gmail, step 1: a guide in setup to forward Gmail to this address (Gmail → Settings → Forwarding), so Gmail mail lands here too
 - [ ] Gmail, step 2: add a Gmail account directly (IMAP with Google sign-in / OAuth), including Sent and labels
 
-## v0.3 — Everyday actions
+## v0.3 — Settings and first run
+
+- [ ] Settings window in the glass style, also reachable with `,`
+- [ ] Keyboard shortcuts: every action with its key, change any of them, clashes flagged, reset to defaults
+- [ ] Look: follow the desktop, or always light, or always dark; HTML mail in dark mode on or off by default
+- [ ] Pictures: always ask, always load, or never; the list of trusted senders, with remove
+- [ ] Mail: how often to check, mark as read on open (right away, after a few seconds, or never)
+- [ ] Settings live in `~/.config/glassmail/config.toml`, so they can sit in your dotfiles
+- [ ] First run: a welcome on your own wallpaper, then connect your mail (the v0.2 account setup) or point at an existing Maildir
+- [ ] First run: pick the look with a live preview (desktop, light, dark)
+- [ ] First run: a short interactive tour of the sidebar, the list and the action bar, saying what each part does and its key; skippable, and replayable from Settings
+
+## v0.4 — Everyday actions
 
 - [ ] Archive, delete to Trash, move to folder, Empty Trash
 - [ ] Undo toast for every destructive action
 - [ ] Shortcuts: `e` archive, `#` delete
-- [ ] "Load remote images" per message and per sender
 - [ ] Links open in the browser; attachments open or save
 - [ ] Junk folder with "Not junk"
 
-## v0.4 — Write and send
+## v0.5 — Write and send
 
 - [ ] Compose sheet (glass, slides over the reading pane)
 - [ ] Reply, reply all, forward with quoting
@@ -48,7 +62,7 @@ name, which every Maildir client reads, so read/unread and flags already work in
 - [ ] Attachments by drag and drop
 - [ ] Signature
 
-## v0.5 — Scale
+## v0.6 — Scale
 
 - [ ] Full-text search index (`tantivy`) with `from:`, `has:attachment`, date ranges
 - [ ] Virtualised list for folders with 10,000+ messages

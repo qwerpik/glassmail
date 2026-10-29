@@ -38,6 +38,8 @@ pub struct Full {
     pub to: String,
     pub date: String,
     pub html: Option<String>,
+    /// The HTML asks for pictures from the internet (blocked until allowed).
+    pub remote_images: bool,
     pub text: Option<String>,
     pub attachments: Vec<Attachment>,
 }

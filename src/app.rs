@@ -9,17 +9,30 @@ use crate::{icons, search};
 
 /// How often to pick up new mail and a changed desktop theme.
 const REFRESH: Duration = Duration::from_secs(60);
-/// Head of every HTML mail frame: no scripts (sandbox), nothing fetched from
-/// the network (CSP), links can't navigate the frame.
-const FRAME_HEAD: &str = concat!(
-    r#"<meta charset="utf-8">"#,
-    r#"<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:">"#,
-    r#"<base target="_blank">"#,
-    r#"<style>html{background:transparent;color:#111}body{margin:0;padding:20px 28px 48px;font:15px/1.6 system-ui,sans-serif;overflow-wrap:anywhere}img{max-width:100%;height:auto}</style>"#,
-);
+/// Senders whose pictures load without asking, one address per line.
+const PICTURE_SENDERS: &str = "glassmail.pictures.senders";
+
+/// Head of every HTML mail frame: no scripts (sandbox), links can't navigate
+/// the frame, and nothing comes from the network (CSP) except pictures once
+/// the reader allows them.
+fn frame_head(pictures: bool) -> String {
+    let img = if pictures { "data: https: http:" } else { "data:" };
+    format!(
+        concat!(
+            r#"<meta charset="utf-8">"#,
+            // Mail always renders its light version; dark mode is our inversion,
+            // so a message with its own dark styles isn't flipped back to light.
+            r#"<meta name="color-scheme" content="light only">"#,
+            r#"<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src {img}; style-src 'unsafe-inline'; font-src data:">"#,
+            r#"<base target="_blank">"#,
+            r#"<style>html{{color-scheme:light only;background:transparent;color:#111}}body{{margin:0;padding:20px 28px 48px;font:15px/1.6 system-ui,sans-serif;overflow-wrap:anywhere}}img{{max-width:100%;height:auto}}</style>"#,
+        ),
+        img = img
+    )
+}
 /// Dark theme: invert the message, then invert pictures back, so text and
 /// backgrounds follow the theme while photos and logos keep their colours.
-const FRAME_DARK: &str = r#"<style>html{filter:invert(.9) hue-rotate(180deg)}img,picture,video,svg,[style*="background-image"]{filter:invert(1) hue-rotate(180deg)}</style>"#;
+const FRAME_DARK: &str = r#"<style>html{filter:invert(.9) hue-rotate(180deg)}img,picture,video,svg{filter:invert(1) hue-rotate(180deg)}</style>"#;
 
 fn icon(name: &'static str) -> impl IntoView {
     view! { <span class="gm-ico" inner_html=icons::svg(name)></span> }
@@ -43,6 +56,7 @@ pub fn App() -> impl IntoView {
     let selected = RwSignal::new(None::<String>);
     let query = RwSignal::new(String::new());
     let original_colors = RwSignal::new(false);
+    let load_pictures = RwSignal::new(false);
     let dark = RwSignal::new(prefers_dark());
     let updated = RwSignal::new(None::<String>);
     let notice = RwSignal::new(None::<String>);
@@ -100,6 +114,7 @@ pub fn App() -> impl IntoView {
     let open = move |m: &Summary| {
         if selected.get_untracked().as_deref() != Some(m.id.as_str()) {
             original_colors.set(false);
+            load_pictures.set(false);
         }
         selected.set(Some(m.id.clone()));
         if m.unread {
@@ -273,7 +288,8 @@ pub fn App() -> impl IntoView {
                         let Some(id) = selected.get() else { return empty_reader().into_any() };
                         match message.get() {
                             Some(Ok(Some(full))) if full.id == id => {
-                                reading(full, current, dark, original_colors, toggle_unread, toggle_flag).into_any()
+                                reading(full, current, dark, original_colors, load_pictures, toggle_unread, toggle_flag)
+                                    .into_any()
                             }
                             Some(Err(e)) => view! { <p class="gm-empty">{e}</p> }.into_any(),
                             _ => ().into_any(),
@@ -317,12 +333,17 @@ fn reading(
     current: Memo<Option<Summary>>,
     dark: RwSignal<bool>,
     original_colors: RwSignal<bool>,
+    load_pictures: RwSignal<bool>,
     toggle_unread: impl Fn() + Copy + 'static,
     toggle_flag: impl Fn() + Copy + 'static,
 ) -> impl IntoView {
     let unread = move || current.with(|c| c.as_ref().is_some_and(|m| m.unread));
     let flagged = move || current.with(|c| c.as_ref().is_some_and(|m| m.flagged));
     let sender = if m.from_name.is_empty() { m.from_addr.clone() } else { m.from_name.clone() };
+    let sender_key = m.from_addr.to_lowercase();
+    let trusted = !sender_key.is_empty() && picture_senders().contains(&sender_key);
+    let pictures = move || trusted || load_pictures.get();
+    let remote = m.remote_images;
     let address = (!m.from_name.is_empty() && !m.from_addr.is_empty()).then_some(m.from_addr);
     let no_subject = m.subject.is_none();
     let encrypted = m.attachments.iter().any(|a| a.name.ends_with(".asc"));
@@ -336,7 +357,7 @@ fn reading(
                 title="Message body"
                 srcdoc=move || {
                     let adapt = if dark.get() && !original_colors.get() { FRAME_DARK } else { "" };
-                    format!("{FRAME_HEAD}{adapt}{html}")
+                    format!("{}{adapt}{html}", frame_head(pictures()))
                 }
                 on:load=move |ev| {
                     if let Some(frame) = ev.target().and_then(|t| t.dyn_into::<HtmlIFrameElement>().ok()) {
@@ -358,7 +379,7 @@ fn reading(
         <div class="gm-actions gm-glass" role="toolbar" aria-label="Message actions">
             <button
                 aria-label=move || if unread() { "Mark as read" } else { "Mark as unread" }
-                title=move || if unread() { "Mark as read (u)" } else { "Mark as unread (u)" }
+                data-tip=move || if unread() { "Mark as read (u)" } else { "Mark as unread (u)" }
                 on:click=move |_| toggle_unread()
             >
                 {move || icon(if unread() { "mail-open" } else { "mail" })}
@@ -366,7 +387,7 @@ fn reading(
             <button
                 aria-label="Flag"
                 aria-pressed=move || flagged().to_string()
-                title=move || if flagged() { "Remove flag (s)" } else { "Flag (s)" }
+                data-tip=move || if flagged() { "Remove flag (s)" } else { "Flag (s)" }
                 on:click=move |_| toggle_flag()
             >
                 {icon("flag")}
@@ -374,7 +395,7 @@ fn reading(
             {move || (has_html && dark.get()).then(|| view! {
                 <button
                     aria-label=move || if original_colors.get() { "Match the dark theme" } else { "Show original colors" }
-                    title=move || if original_colors.get() { "Match the dark theme" } else { "Show original colors" }
+                    data-tip=move || if original_colors.get() { "Match the dark theme" } else { "Show original colors" }
                     on:click=move |_| original_colors.update(|o| *o = !*o)
                 >
                     {move || icon(if original_colors.get() { "moon" } else { "sun" })}
@@ -406,7 +427,46 @@ fn reading(
                 </ul>
             })}
         </header>
+        {move || (remote && !pictures()).then(|| {
+            let key = sender_key.clone();
+            view! {
+                <div class="gm-pictures" role="status">
+                    {icon("image-off")}
+                    <p>"Pictures from the internet are blocked, so the sender can’t tell when you open this."</p>
+                    <button on:click=move |_| load_pictures.set(true)>"Load pictures"</button>
+                    {(!key.is_empty()).then(|| {
+                        let label = format!("Always for {key}");
+                        view! {
+                            <button on:click=move |_| {
+                                allow_pictures_from(&key);
+                                load_pictures.set(true);
+                            }>{label}</button>
+                        }
+                    })}
+                </div>
+            }
+        })}
         {body}
+    }
+}
+
+fn picture_senders() -> Vec<String> {
+    window()
+        .local_storage()
+        .ok()
+        .flatten()
+        .and_then(|s| s.get_item(PICTURE_SENDERS).ok().flatten())
+        .map(|v| v.lines().map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
+fn allow_pictures_from(address: &str) {
+    let mut senders = picture_senders();
+    if !senders.iter().any(|s| s == address) {
+        senders.push(address.to_string());
+    }
+    if let Some(storage) = window().local_storage().ok().flatten() {
+        let _ = storage.set_item(PICTURE_SENDERS, &senders.join("\n"));
     }
 }
 
