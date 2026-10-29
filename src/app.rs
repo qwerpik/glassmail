@@ -190,7 +190,7 @@ pub fn App() -> impl IntoView {
         <div class="gm-backdrop" aria-hidden="true">
             <div class="gm-backdrop__image"></div>
         </div>
-        <div class="app">
+        <div class="gm-window">
             <nav class="gm-sidebar gm-glass" aria-label="Folders">
                 {move || match folders.get() {
                     None => ().into_any(),
