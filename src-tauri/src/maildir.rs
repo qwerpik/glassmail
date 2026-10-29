@@ -1,0 +1,290 @@
+//! Read-only access to a Maildir++ tree (Evolution's "On This Computer" store):
+//! the root is Inbox and every `.Name` subdirectory is another folder.
+//! Nothing here writes, renames or deletes a file.
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+use chrono::{DateTime, Datelike, Local, TimeZone};
+use mail_parser::{Address, Message, MessageParser, MimeHeaders, PartType};
+use serde::Serialize;
+
+/// Evolution (Flatpak) keeps POP mail here; `GLASSMAIL_MAILDIR` overrides it.
+const DEFAULT_ROOT: &str = ".var/app/org.gnome.Evolution/data/evolution/mail/local";
+const FOLDER_ORDER: &[&str] = &["Inbox", "Drafts", "Sent", "Junk", "Trash", "Archive"];
+const SNIPPET_CHARS: usize = 180;
+
+#[derive(Serialize)]
+pub struct Folder {
+    name: String,
+    total: usize,
+    unread: usize,
+}
+
+#[derive(Serialize)]
+pub struct Summary {
+    id: String,
+    from: String,
+    subject: Option<String>,
+    snippet: String,
+    date: String,
+    timestamp: i64,
+    unread: bool,
+    flagged: bool,
+}
+
+#[derive(Serialize)]
+pub struct Full {
+    id: String,
+    subject: Option<String>,
+    from_name: String,
+    from_addr: String,
+    to: String,
+    date: String,
+    html: Option<String>,
+    text: Option<String>,
+    attachments: Vec<Attachment>,
+}
+
+#[derive(Serialize)]
+pub struct Attachment {
+    name: String,
+    size: usize,
+}
+
+/// One message file: its stable key (the part before `:2,`) and its flags.
+struct Entry {
+    path: PathBuf,
+    key: String,
+    flags: String,
+}
+
+pub fn root() -> PathBuf {
+    std::env::var_os("GLASSMAIL_MAILDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join(DEFAULT_ROOT))
+}
+
+pub fn folders() -> Result<Vec<Folder>, String> {
+    let root = root();
+    if !root.join("cur").is_dir() {
+        return Err(format!("No mailbox found at {}", root.display()));
+    }
+    let mut names = vec!["Inbox".to_string()];
+    for dir in fs::read_dir(&root).map_err(|e| e.to_string())?.flatten() {
+        let name = dir.file_name().to_string_lossy().into_owned();
+        // `.#evolution` and friends are Evolution's own state, not folders.
+        if let Some(name) = name.strip_prefix('.')
+            && !name.contains('#')
+            && dir.path().join("cur").is_dir()
+        {
+            names.push(name.to_string());
+        }
+    }
+    let mut out: Vec<Folder> = names
+        .into_iter()
+        .map(|name| {
+            let entries = folder_dir(&root, &name).map(|d| entries(&d)).unwrap_or_default();
+            let unread = entries.iter().filter(|e| !e.flags.contains('S')).count();
+            Folder { name, total: entries.len(), unread }
+        })
+        // Evolution always creates these two; hide them until they hold mail.
+        .filter(|f| f.total > 0 || !matches!(f.name.as_str(), "Outbox" | "Templates"))
+        .collect();
+    let rank = |n: &str| FOLDER_ORDER.iter().position(|o| *o == n).unwrap_or(FOLDER_ORDER.len());
+    out.sort_by(|a, b| rank(&a.name).cmp(&rank(&b.name)).then_with(|| a.name.cmp(&b.name)));
+    Ok(out)
+}
+
+pub fn list(folder: &str) -> Result<Vec<Summary>, String> {
+    let dir = folder_dir(&root(), folder).ok_or_else(|| format!("Unknown folder {folder}"))?;
+    let parser = MessageParser::default();
+    let now = Local::now();
+    let mut out: Vec<Summary> = entries(&dir)
+        .into_iter()
+        .filter_map(|e| {
+            let raw = fs::read(&e.path).ok()?;
+            let msg = parser.parse(&raw)?;
+            let timestamp = msg.date().map(|d| d.to_timestamp()).unwrap_or_default();
+            let (name, addr) = sender(&msg);
+            Some(Summary {
+                from: if name.is_empty() { addr } else { name },
+                subject: subject(&msg),
+                snippet: snippet(&msg),
+                date: short_date(timestamp, &now),
+                timestamp,
+                unread: !e.flags.contains('S'),
+                flagged: e.flags.contains('F'),
+                id: e.key,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
+    Ok(out)
+}
+
+pub fn get(folder: &str, id: &str) -> Result<Full, String> {
+    if id.is_empty() || id.contains(['/', '\\']) || id.starts_with('.') {
+        return Err("Bad message id".into());
+    }
+    let dir = folder_dir(&root(), folder).ok_or_else(|| format!("Unknown folder {folder}"))?;
+    let entry = entries(&dir)
+        .into_iter()
+        .find(|e| e.key == id)
+        .ok_or("This message is gone (moved or deleted in Evolution)")?;
+    let raw = fs::read(&entry.path).map_err(|e| e.to_string())?;
+    let msg = MessageParser::default().parse(&raw).ok_or("Could not read this message")?;
+    let (from_name, from_addr) = sender(&msg);
+    let timestamp = msg.date().map(|d| d.to_timestamp()).unwrap_or_default();
+    // Only a real text/html part counts as HTML; mail-parser would otherwise
+    // convert a plain-text body to HTML for us.
+    let html = msg.html_part(0).and_then(|p| match &p.body {
+        PartType::Html(h) => Some(h.to_string()),
+        _ => None,
+    });
+    let text = if html.is_none() { msg.body_text(0).map(|t| t.into_owned()) } else { None };
+    let attachments = msg
+        .attachments()
+        .filter(|p| !p.is_message() || p.attachment_name().is_some())
+        .map(|p| Attachment {
+            name: p.attachment_name().unwrap_or("Untitled").to_string(),
+            size: p.len(),
+        })
+        .collect();
+    Ok(Full {
+        id: entry.key,
+        subject: subject(&msg),
+        from_name,
+        from_addr,
+        to: addresses(msg.to()),
+        date: long_date(timestamp),
+        html,
+        text,
+        attachments,
+    })
+}
+
+/// `Inbox` is the Maildir root, anything else is `.Name`. Rejects names that
+/// could leave the tree.
+fn folder_dir(root: &Path, name: &str) -> Option<PathBuf> {
+    if name.is_empty() || name.contains(['/', '\\']) || name.starts_with('.') || name.contains("..") {
+        return None;
+    }
+    let dir = if name == "Inbox" { root.to_path_buf() } else { root.join(format!(".{name}")) };
+    dir.join("cur").is_dir().then_some(dir)
+}
+
+fn entries(dir: &Path) -> Vec<Entry> {
+    ["cur", "new"]
+        .iter()
+        .filter_map(|sub| fs::read_dir(dir.join(sub)).ok())
+        .flatten()
+        .flatten()
+        .filter_map(|f| {
+            let name = f.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                return None;
+            }
+            let (key, flags) = name.split_once(":2,").unwrap_or((&name, ""));
+            Some(Entry { path: f.path(), key: key.to_string(), flags: flags.to_string() })
+        })
+        .collect()
+}
+
+fn subject(msg: &Message) -> Option<String> {
+    msg.subject().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+}
+
+fn sender(msg: &Message) -> (String, String) {
+    let first = msg.from().and_then(Address::first);
+    let name = first.and_then(|a| a.name()).unwrap_or_default().trim().trim_matches('"').to_string();
+    let addr = first.and_then(|a| a.address()).unwrap_or_default().to_string();
+    (name, addr)
+}
+
+fn addresses(list: Option<&Address>) -> String {
+    list.map(|l| {
+        l.iter()
+            .map(|a| a.name().or(a.address()).unwrap_or_default().to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    })
+    .unwrap_or_default()
+}
+
+/// The first readable words of the body: quoted lines, bare URLs and the URL half
+/// of `[text](url)` links dropped, common entities decoded, whitespace collapsed.
+fn snippet(msg: &Message) -> String {
+    let Some(body) = msg.body_text(0) else { return String::new() };
+    let joined = body
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('>'))
+        .flat_map(str::split_whitespace)
+        .filter_map(|w| {
+            let w = w.split("](").next().unwrap_or(w).trim_start_matches('[').trim_end_matches(']');
+            let bare = w.trim_matches(['(', ')', '<', '>']);
+            let is_url = ["http://", "https://", "www.", "mailto:"].iter().any(|p| bare.starts_with(p));
+            (!bare.is_empty() && !is_url).then_some(w)
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let decoded = [("&nbsp;", " "), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&amp;", "&")]
+        .iter()
+        .fold(joined, |s, (from, to)| s.replace(from, to));
+    decoded.chars().take(SNIPPET_CHARS).collect()
+}
+
+fn local(ts: i64) -> Option<DateTime<Local>> {
+    Local.timestamp_opt(ts, 0).single()
+}
+
+/// List dates: `14:32`, `Yesterday`, `Mon`, `12 Oct`, `12 Oct 2025`.
+fn short_date(ts: i64, now: &DateTime<Local>) -> String {
+    let Some(d) = local(ts) else { return String::new() };
+    let days = (now.date_naive() - d.date_naive()).num_days();
+    match days {
+        0 => d.format("%H:%M").to_string(),
+        1 => "Yesterday".into(),
+        2..=6 => d.format("%a").to_string(),
+        _ if d.year() == now.year() => d.format("%-d %b").to_string(),
+        _ => d.format("%-d %b %Y").to_string(),
+    }
+}
+
+/// Reading-pane dates: `Today, 14:32` or `Mon 12 Oct 2026, 14:32`.
+fn long_date(ts: i64) -> String {
+    let Some(d) = local(ts) else { return String::new() };
+    if d.date_naive() == Local::now().date_naive() {
+        d.format("Today, %H:%M").to_string()
+    } else {
+        d.format("%a %-d %b %Y, %H:%M").to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Smoke test against the real mailbox: `cargo test -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn reads_real_maildir() {
+        for f in folders().unwrap() {
+            let list = list(&f.name).unwrap();
+            assert_eq!(list.len(), f.total);
+            println!("{}: {} messages, {} unread", f.name, f.total, f.unread);
+            if let Some(first) = list.first() {
+                let full = get(&f.name, &first.id).unwrap();
+                println!(
+                    "  newest: {} | html={} text={} attachments={}",
+                    first.date,
+                    full.html.is_some(),
+                    full.text.is_some(),
+                    full.attachments.len()
+                );
+            }
+        }
+    }
+}
