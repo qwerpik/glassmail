@@ -13,7 +13,7 @@ use mail_parser::{Address, Message, MessageParser, MimeHeaders, PartType};
 use base64::Engine;
 use serde::Serialize;
 
-/// Evolution (Flatpak) keeps POP mail here; `GLASSMAIL_MAILDIR` overrides it.
+/// Evolution (Flatpak) keeps POP mail here.
 const DEFAULT_ROOT: &str = ".var/app/org.gnome.Evolution/data/evolution/mail/local";
 const FOLDER_ORDER: &[&str] = &["Inbox", "Drafts", "Sent", "Junk", "Trash", "Archive"];
 const SNIPPET_CHARS: usize = 180;
@@ -65,10 +65,17 @@ struct Entry {
     flags: String,
 }
 
+/// The Maildir to read: `GLASSMAIL_MAILDIR`, else glassmail's own store once
+/// an account is set up, else a Maildir chosen in setup, else Evolution's.
 pub fn root() -> PathBuf {
-    std::env::var_os("GLASSMAIL_MAILDIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join(DEFAULT_ROOT))
+    if let Some(dir) = std::env::var_os("GLASSMAIL_MAILDIR") {
+        return PathBuf::from(dir);
+    }
+    match crate::config::get() {
+        Ok(c) if c.account.is_some() => crate::config::mail_dir(),
+        Ok(crate::config::Config { maildir: Some(dir), .. }) => dir,
+        _ => dirs::home_dir().unwrap_or_default().join(DEFAULT_ROOT),
+    }
 }
 
 pub fn folders() -> Result<Vec<Folder>, String> {

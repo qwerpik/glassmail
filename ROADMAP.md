@@ -20,17 +20,18 @@ name, which every Maildir client reads, so read/unread and flags already work in
 - [x] Glass only on navigation (sidebar, action bar); mail on solid ground
 - [x] Picks up new mail and theme changes every minute
 
-## v0.2 — Own mailbox (leave Evolution)
+## v0.2 — Own mailbox (leave Evolution) ✅ mostly
 
-- [ ] Account setup screen: address, server, port, security; test the connection before saving
-- [ ] Password in the system keyring (Secret Service), never in a file
-- [ ] POP3 fetch into glassmail's own Maildir (`~/.local/share/glassmail/`), keep on server for N days, then delete (today's behaviour)
-- [ ] UIDL cache, so nothing is downloaded twice
-- [ ] One-time import of the Evolution and Thunderbird stores, de-duplicated by Message-ID
+- [x] Account setup screen: address, server, port, security; test the connection before saving
+- [x] Password in the system keyring (Secret Service), never in a file
+- [x] POP3 fetch into glassmail's own Maildir (`~/.local/share/glassmail/mail`), keep on server for N days, then delete
+- [x] UIDL cache, so nothing is downloaded twice, and Message-ID checks, so nothing is stored twice
+- [x] One-time import of the Evolution and Thunderbird stores, de-duplicated by Message-ID
+- [x] Take over an account Evolution already has (server, login and its saved password), and switch Evolution's copy off
 - [ ] Watch the Maildir for changes instead of polling
-- [ ] Desktop notification for new mail
+- [x] Desktop notification for new mail; "Updated 14:53" in the sidebar checks now
 - [ ] IMAP as a second account type
-- [ ] Gmail, step 1: a guide in setup to forward Gmail to this address (Gmail → Settings → Forwarding), so Gmail mail lands here too
+- [x] Gmail, step 1: setup explains POP with an app password, or forwarding Gmail to another address
 - [ ] Gmail, step 2: add a Gmail account directly (IMAP with Google sign-in / OAuth), including Sent and labels
 
 ## v0.3 — Settings and first run
@@ -40,10 +41,10 @@ name, which every Maildir client reads, so read/unread and flags already work in
 - [ ] Look: follow the desktop, or always light, or always dark; HTML mail in dark mode on or off by default
 - [ ] Pictures: always ask, always load, or never; the list of trusted senders, with remove
 - [ ] Mail: how often to check, mark as read on open (right away, after a few seconds, or never)
-- [ ] Settings live in `~/.config/glassmail/config.toml`, so they can sit in your dotfiles
-- [ ] First run: a welcome on your own wallpaper, then connect your mail (the v0.2 account setup) or point at an existing Maildir
-- [ ] First run: pick the look with a live preview (desktop, light, dark)
-- [ ] First run: a short interactive tour of the sidebar, the list and the action bar, saying what each part does and its key; skippable, and replayable from Settings
+- [x] Settings live in `~/.config/glassmail/config.toml`, so they can sit in your dotfiles (account and look so far)
+- [x] First run: a welcome on your own wallpaper, then connect your mail (the v0.2 account setup) or point at an existing Maildir
+- [x] First run: pick the look with a live preview (desktop, light, dark)
+- [x] First run: a short interactive tour of the sidebar, search, the list and the reading pane, with their keys; skippable, `?` replays it
 
 ## v0.4 — Everyday actions
 

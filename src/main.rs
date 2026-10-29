@@ -1,7 +1,9 @@
 mod api;
 mod app;
 mod icons;
+mod onboarding;
 mod search;
+mod tour;
 
 use app::App;
 use leptos::prelude::*;

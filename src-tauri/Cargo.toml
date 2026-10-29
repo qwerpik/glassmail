@@ -1,6 +1,6 @@
 [package]
 name = "glassmail"
-version = "0.1.0"
+version = "0.2.0"
 description = "A mail client under glass"
 authors = ["qwerpik"]
 edition = "2024"
@@ -27,3 +27,7 @@ chrono = "0.4"
 dirs = "6"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 base64 = "0.22"
+toml = "0.8"
+native-tls = "0.2"
+tauri-plugin-notification = "2"
+secret-service = { version = "5.2.0", features = ["rt-tokio-crypto-rust"] }

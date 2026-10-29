@@ -4,10 +4,11 @@ use leptos::{ev, html, prelude::*, task::spawn_local};
 use wasm_bindgen::JsCast;
 use web_sys::{HtmlElement, HtmlIFrameElement, ScrollIntoViewOptions, ScrollLogicalPosition};
 
-use crate::api::{self, Desktop, Full, Summary};
-use crate::{icons, search};
+use crate::api::{self, Desktop, Full, MailStatus, Summary, Theme};
+use crate::onboarding::Onboarding;
+use crate::{icons, search, tour};
 
-/// How often to pick up new mail and a changed desktop theme.
+/// How often to re-read the folders and pick up a changed desktop theme.
 const REFRESH: Duration = Duration::from_secs(60);
 /// Senders whose pictures load without asking, one address per line.
 const PICTURE_SENDERS: &str = "glassmail.pictures.senders";
@@ -52,17 +53,95 @@ fn folder_icon(name: &str) -> &'static str {
 
 #[component]
 pub fn App() -> impl IntoView {
+    let desktop = LocalResource::new(api::desktop);
+    let setup = LocalResource::new(api::setup_state);
+    let theme = RwSignal::new(Theme::Desktop);
+    let dark = RwSignal::new(prefers_dark());
+    // Set when setup finishes in this window, so the mail view takes over.
+    let set_up = RwSignal::new(false);
+    let tour = RwSignal::new(None::<usize>);
+    let desktop_palette = Memo::new(move |_| desktop.get().and_then(Result::ok).is_some_and(|d| d.palette.is_some()));
+    // Wait briefly for the desktop's look, so the window doesn't flash the fallback colours.
+    let shown = RwSignal::new(false);
+    set_timeout(
+        move || {
+            if !shown.get_untracked() {
+                shown.set(true);
+            }
+        },
+        Duration::from_millis(1500),
+    );
+
+    Effect::new(move |_| {
+        if let Some(Ok(s)) = setup.get()
+            && theme.get_untracked() != s.theme
+        {
+            theme.set(s.theme);
+        }
+    });
+    Effect::new(move |_| {
+        let d = desktop.get();
+        // Setting a signal notifies even when the value is the same; that
+        // would rebuild the setup screen on every look change.
+        if d.is_some() && !shown.get_untracked() {
+            shown.set(true);
+        }
+        dark.set(apply_look(d.and_then(Result::ok).as_ref(), theme.get()));
+    });
+    set_interval(move || desktop.refetch(), REFRESH);
+
+    view! {
+        <div class="gm-backdrop" aria-hidden="true">
+            <div class="gm-backdrop__image"></div>
+        </div>
+        {move || match setup.get() {
+            _ if !shown.get() => ().into_any(),
+            None => ().into_any(),
+            Some(Err(e)) => problem(e).into_any(),
+            Some(Ok(api::SetupState { error: Some(e), .. })) => problem(e).into_any(),
+            Some(Ok(s)) if !s.configured && !set_up.get() => view! {
+                <Onboarding
+                    detected=s.detected
+                    theme
+                    desktop_palette
+                    on_done=move |_| {
+                        set_up.set(true);
+                        // After the mail window has laid out, so the tour can find its parts.
+                        set_timeout(move || tour.set(Some(0)), Duration::from_millis(600));
+                    }
+                />
+            }
+            .into_any(),
+            Some(Ok(_)) => view! { <Mail dark tour /> }.into_any(),
+        }}
+    }
+}
+
+fn problem(message: String) -> impl IntoView {
+    view! {
+        <div class="gm-onboard">
+            <section class="gm-card gm-glass" role="alert">
+                <h2>"glassmail can’t start"</h2>
+                <p>{message}</p>
+            </section>
+        </div>
+    }
+}
+
+/// The mail window: folders, list, reading pane.
+#[component]
+fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>) -> impl IntoView {
     let folder = RwSignal::new(String::from("Inbox"));
     let selected = RwSignal::new(None::<String>);
     let query = RwSignal::new(String::new());
     let original_colors = RwSignal::new(false);
     let load_pictures = RwSignal::new(false);
-    let dark = RwSignal::new(prefers_dark());
     let updated = RwSignal::new(None::<String>);
     let notice = RwSignal::new(None::<String>);
+    let status = RwSignal::new(None::<MailStatus>);
+    let viewport = RwSignal::new(0u32);
     let search_box = NodeRef::<html::Input>::new();
 
-    let desktop = LocalResource::new(api::desktop);
     let folders = LocalResource::new(api::list_folders);
     // Tagged with its folder, so a list still loading never shows under the next folder's name.
     let messages = LocalResource::new(move || {
@@ -80,14 +159,22 @@ pub fn App() -> impl IntoView {
     });
 
     Effect::new(move |_| {
-        if let Some(Ok(d)) = desktop.get() {
-            dark.set(apply_desktop(&d).unwrap_or_else(prefers_dark));
-        }
-    });
-    Effect::new(move |_| {
         if let Some(Ok(_)) = folders.get() {
             updated.set(Some(clock()));
         }
+    });
+
+    spawn_local(async move {
+        if let Some(s) = api::mail_status().await {
+            status.set(Some(s));
+        }
+    });
+    api::on_mail_status(move |s| {
+        if matches!(s, MailStatus::Done { .. }) {
+            messages.refetch();
+            folders.refetch();
+        }
+        status.set(Some(s));
     });
 
     let all = Memo::new(move |_| match messages.get() {
@@ -146,6 +233,16 @@ pub fn App() -> impl IntoView {
         if ev.ctrl_key() || ev.alt_key() || ev.meta_key() {
             return;
         }
+        if let Some(at) = tour.get_untracked() {
+            match ev.key().as_str() {
+                "Escape" => tour.set(None),
+                "ArrowRight" | "Enter" => tour.set((at + 1 < tour::len()).then_some(at + 1)),
+                "ArrowLeft" => tour.set(Some(at.saturating_sub(1))),
+                _ => return,
+            }
+            ev.prevent_default();
+            return;
+        }
         let typing = ev.target().and_then(|t| t.dyn_into::<HtmlElement>().ok()).is_some_and(|el| el.tag_name() == "INPUT");
         match (typing, ev.key().as_str()) {
             (true, "Escape") => {
@@ -168,19 +265,20 @@ pub fn App() -> impl IntoView {
                     let _ = input.focus();
                 }
             }
+            (false, "?") => tour.set(Some(0)),
             (false, "u") => toggle_unread(),
             (false, "s") => toggle_flag(),
             _ => {}
         }
     });
     window_event_listener(ev::resize, move |_| {
+        viewport.update(|v| *v += 1);
         if let Some(frame) = document().query_selector(".gm-reader__frame").ok().flatten() {
             fit(&frame.unchecked_into());
         }
     });
     set_interval(
         move || {
-            desktop.refetch();
             folders.refetch();
             messages.refetch();
         },
@@ -201,10 +299,19 @@ pub fn App() -> impl IntoView {
         }
     };
 
+    let foot = move || {
+        if let Some(n) = notice.get() {
+            return n;
+        }
+        match status.get() {
+            Some(MailStatus::Checking) => "Checking for mail…".into(),
+            Some(MailStatus::Done { at, .. }) => format!("Updated {at}"),
+            Some(MailStatus::Error { message }) => message,
+            None => updated.get().map(|t| format!("Updated {t}")).unwrap_or_default(),
+        }
+    };
+
     view! {
-        <div class="gm-backdrop" aria-hidden="true">
-            <div class="gm-backdrop__image"></div>
-        </div>
         <div class="gm-window">
             <nav class="gm-sidebar gm-glass" aria-label="Folders">
                 {move || match folders.get() {
@@ -236,9 +343,10 @@ pub fn App() -> impl IntoView {
                         .collect_view()
                         .into_any(),
                 }}
-                <p class="gm-sidebar__foot" role="status">
-                    {move || notice.get().or_else(|| updated.get().map(|t| format!("Updated {t}")))}
-                </p>
+                <button class="gm-sidebar__foot" role="status" title="Check for new mail now" on:click=move |_| spawn_local(api::check_mail())>
+                    {icon("refresh-cw")}
+                    <span>{foot}</span>
+                </button>
             </nav>
 
             <main class="gm-content">
@@ -298,6 +406,7 @@ pub fn App() -> impl IntoView {
                 </article>
             </main>
         </div>
+        {move || tour.get().map(|at| tour::view(at, tour, viewport))}
     }
 }
 
@@ -482,33 +591,63 @@ fn empty_reader() -> impl IntoView {
     }
 }
 
-/// Puts the desktop's corners, gaps, font, colours and wallpaper on the page.
-/// Returns whether the theme is dark, or None when there is no theme.
-fn apply_desktop(d: &Desktop) -> Option<bool> {
-    let root = document().document_element()?.dyn_into::<HtmlElement>().ok()?;
-    let style = root.style();
+/// Puts the desktop's corners, gaps, font and wallpaper on the page, and its
+/// colours unless a fixed light or dark look was chosen. Returns whether the
+/// page is dark.
+fn apply_look(d: Option<&Desktop>, theme: Theme) -> bool {
+    let Some(root) = document().document_element().and_then(|e| e.dyn_into::<HtmlElement>().ok()) else {
+        return prefers_dark();
+    };
+    let style = HtmlElement::style(&root);
     let set = |name: &str, value: &str| {
         let _ = style.set_property(name, value);
     };
-    if let Some(r) = d.rounding {
-        set("--wm-radius", &format!("{r}px"));
+    if let Some(d) = d {
+        if let Some(r) = d.rounding {
+            set("--wm-radius", &format!("{r}px"));
+        }
+        if let Some(g) = d.gap {
+            set("--gap", &format!("{g}px"));
+        }
+        if let Some(font) = &d.font {
+            set("--font-desktop", &format!("\"{font}\", var(--font-sans)"));
+        }
+        if let Some(url) = &d.wallpaper {
+            set("--wallpaper", &format!("url(\"{url}\")"));
+        }
     }
-    if let Some(g) = d.gap {
-        set("--gap", &format!("{g}px"));
+    let palette = d.and_then(|d| d.palette.as_ref());
+    let colours = palette.into_iter().flatten().filter(|(k, _)| *k != "mode");
+    let var = |token: &str| format!("--{}", token.replace('_', "-"));
+    match (theme, palette) {
+        (Theme::Desktop, Some(p)) => {
+            for (token, value) in colours {
+                set(&var(token), value);
+            }
+            let dark = p.get("mode").is_none_or(|m| m != "light");
+            let _ = root.set_attribute("data-theme", if dark { "dark" } else { "light" });
+            dark
+        }
+        (fixed, _) => {
+            for (token, _) in colours {
+                let _ = style.remove_property(&var(token));
+            }
+            match fixed {
+                Theme::Light => {
+                    let _ = root.set_attribute("data-theme", "light");
+                    false
+                }
+                Theme::Dark => {
+                    let _ = root.set_attribute("data-theme", "dark");
+                    true
+                }
+                Theme::Desktop => {
+                    let _ = root.remove_attribute("data-theme");
+                    prefers_dark()
+                }
+            }
+        }
     }
-    if let Some(font) = &d.font {
-        set("--font-desktop", &format!("\"{font}\", var(--font-sans)"));
-    }
-    if let Some(url) = &d.wallpaper {
-        set("--wallpaper", &format!("url(\"{url}\")"));
-    }
-    let palette = d.palette.as_ref()?;
-    for (token, value) in palette.iter().filter(|(k, _)| *k != "mode") {
-        set(&format!("--{}", token.replace('_', "-")), value);
-    }
-    let dark = palette.get("mode").is_none_or(|m| m != "light");
-    let _ = root.set_attribute("data-theme", if dark { "dark" } else { "light" });
-    Some(dark)
 }
 
 fn prefers_dark() -> bool {

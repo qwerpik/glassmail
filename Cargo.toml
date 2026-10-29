@@ -1,7 +1,7 @@
 [package]
 name = "glassmail-ui"
 description = "glassmail interface (Leptos, runs in the Tauri webview)"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
@@ -13,7 +13,7 @@ js-sys = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde-wasm-bindgen = "0.6"
 console_error_panic_hook = "0.1.7"
-web-sys = { version = "0.3", features = ["CssStyleDeclaration", "Document", "Storage", "Element", "HtmlElement", "HtmlIFrameElement", "MediaQueryList", "ScrollIntoViewOptions", "ScrollLogicalPosition"] }
+web-sys = { version = "0.3", features = ["CssStyleDeclaration", "Document", "DomRect", "Storage", "Element", "HtmlElement", "HtmlIFrameElement", "MediaQueryList", "ScrollIntoViewOptions", "ScrollLogicalPosition"] }
 
 [workspace]
 members = ["src-tauri"]
