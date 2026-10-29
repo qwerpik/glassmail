@@ -1,5 +1,7 @@
 //! Calls into the Tauri backend (`src-tauri/src/lib.rs`) and the data it returns.
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use wasm_bindgen::prelude::*;
 
@@ -46,6 +48,17 @@ pub struct Attachment {
     pub size: usize,
 }
 
+/// The desktop's look (see `src-tauri/src/desktop.rs`); every part optional.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Desktop {
+    pub rounding: Option<u32>,
+    pub gap: Option<u32>,
+    pub font: Option<String>,
+    /// Token name (`ink_muted`) to CSS colour, plus `mode`: "dark" or "light".
+    pub palette: Option<HashMap<String, String>>,
+    pub wallpaper: Option<String>,
+}
+
 #[derive(Serialize)]
 struct NoArgs {}
 
@@ -58,6 +71,14 @@ struct FolderArgs<'a> {
 struct MessageArgs<'a> {
     folder: &'a str,
     id: &'a str,
+}
+
+#[derive(Serialize)]
+struct FlagArgs<'a> {
+    folder: &'a str,
+    id: &'a str,
+    add: &'a str,
+    remove: &'a str,
 }
 
 async fn call<T: DeserializeOwned>(cmd: &str, args: impl Serialize) -> Result<T, String> {
@@ -80,6 +101,11 @@ pub async fn get_message(folder: String, id: String) -> Result<Full, String> {
     call("get_message", MessageArgs { folder: &folder, id: &id }).await
 }
 
-pub async fn close_window() {
-    let _: Result<(), String> = call("close_window", NoArgs {}).await;
+/// `add` / `remove`: Maildir flag letters, `S` (seen) and `F` (flagged).
+pub async fn set_flags(folder: String, id: String, add: &str, remove: &str) -> Result<(), String> {
+    call("set_flags", FlagArgs { folder: &folder, id: &id, add, remove }).await
+}
+
+pub async fn desktop() -> Result<Desktop, String> {
+    call("desktop", NoArgs {}).await
 }

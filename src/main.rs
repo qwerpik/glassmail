@@ -1,6 +1,7 @@
 mod api;
 mod app;
 mod icons;
+mod search;
 
 use app::App;
 use leptos::prelude::*;

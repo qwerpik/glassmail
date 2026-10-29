@@ -2,7 +2,11 @@
 
 A mail client under glass. Written in Rust: [Tauri 2](https://tauri.app) for the desktop shell, [Leptos](https://leptos.dev) for the interface.
 
-**Status: v0.1, read-only.** glassmail reads a local Maildir and shows it: folders, message list, reading pane, search. It never writes to the mailbox. Sending, flags and moving mail come next: see [ROADMAP.md](ROADMAP.md).
+**Status: v0.1.** glassmail reads a local Maildir: folders, message list, reading pane, search. Opening a message marks it read, `u` marks it unread and `s` flags it. These are Maildir flags in the file name, so other mail apps see them too. Nothing is ever moved or deleted. Sending and moving mail come next: see [ROADMAP.md](ROADMAP.md).
+
+## Looks like your desktop
+
+On [Omarchy](https://omarchy.org) glassmail takes the current theme's colours and wallpaper, Hyprland's corner rounding and gaps, and the system monospace font, and follows them when you switch themes. Text contrast is checked against every theme. Elsewhere it uses its own sea-glass palette.
 
 ## Mailbox
 

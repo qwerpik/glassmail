@@ -1,18 +1,21 @@
 # Roadmap
 
 Each version is usable on its own. Order matters: glassmail fetches its own mail before it
-changes any, so it never fights another client over the same files, and so it works for
-people who don't use Evolution.
+moves or deletes any, so it never fights another client over the same files, and so it
+works for people who don't use Evolution. (Flags are the exception: they live in the file
+name, which every Maildir client reads, so read/unread and flags already work in v0.1.)
 
 ## v0.1 — Reader ✅
 
 - [x] Read a local Maildir++ tree (Evolution's store by default, `GLASSMAIL_MAILDIR` to override)
 - [x] Folders with unread counts, message list, reading pane
-- [x] Search over sender, subject and preview text
-- [x] Keyboard: ↑/↓ or j/k through the list, Esc clears search
-- [x] HTML mail in a sandboxed frame: no scripts, no remote content
-- [x] Glass design system: tokens, three glass weights, light and dark, Geist, Lucide
-- [x] Picks up new mail every minute
+- [x] Search as you type: word starts, any case, no diacritics needed; sender hits first
+- [x] Opening a message marks it read; `u` toggles unread, `s` toggles the flag
+- [x] Keyboard: ↑/↓ or j/k through the list, `/` search, Esc clears it
+- [x] HTML mail in a sandboxed frame: no scripts, no remote content; follows the dark theme, with a switch back to the original colours
+- [x] Looks like your desktop: Omarchy theme colours and wallpaper, Hyprland corners and gaps, the system monospace font; its own palette elsewhere
+- [x] Glass only on navigation (sidebar, action bar); mail on solid ground
+- [x] Picks up new mail and theme changes every minute
 
 ## v0.2 — Own mailbox (leave Evolution)
 
@@ -24,13 +27,14 @@ people who don't use Evolution.
 - [ ] Watch the Maildir for changes instead of polling
 - [ ] Desktop notification for new mail
 - [ ] IMAP as a second account type
+- [ ] Gmail, step 1: a guide in setup to forward Gmail to this address (Gmail → Settings → Forwarding), so Gmail mail lands here too
+- [ ] Gmail, step 2: add a Gmail account directly (IMAP with Google sign-in / OAuth), including Sent and labels
 
 ## v0.3 — Everyday actions
 
-- [ ] Mark as read when opened (Maildir flag in the file name), mark unread
-- [ ] Flag, archive, delete to Trash, move to folder, Empty Trash
+- [ ] Archive, delete to Trash, move to folder, Empty Trash
 - [ ] Undo toast for every destructive action
-- [ ] Shortcuts: `e` archive, `#` delete, `s` flag, `u` unread, `/` search
+- [ ] Shortcuts: `e` archive, `#` delete
 - [ ] "Load remote images" per message and per sender
 - [ ] Links open in the browser; attachments open or save
 - [ ] Junk folder with "Not junk"
@@ -54,9 +58,10 @@ people who don't use Evolution.
 ## Design polish (alongside)
 
 - [x] App icon in the sea-glass style (`design/icon.svg`)
-- [ ] Refraction on the toolbar capsule (WebGL), the "liquid" part of liquid glass
+- [ ] Refraction on the action bar (WebGL), the "liquid" part of liquid glass
 - [ ] Optional see-through window with compositor blur (Hyprland, KDE, GNOME)
-- [ ] Theme: follow system, or force light or dark
+- [x] Theme follows the desktop (Omarchy colours, light or dark per theme)
+- [ ] Theme setting: follow the desktop, or force light or dark
 - [ ] Sheet and selection animations, respecting reduced motion
 - [ ] Accessibility pass: screen reader labels, focus order, contrast in both themes
 - [ ] Translations, Polish first

@@ -1,6 +1,7 @@
-//! Read-only access to a Maildir++ tree (Evolution's "On This Computer" store):
-//! the root is Inbox and every `.Name` subdirectory is another folder.
-//! Nothing here writes, renames or deletes a file.
+//! Access to a Maildir++ tree (Evolution's "On This Computer" store): the root
+//! is Inbox and every `.Name` subdirectory is another folder. The only write is
+//! [`set_flags`], which renames a file to change its flags, as the Maildir
+//! format intends; nothing is ever deleted or rewritten.
 
 use std::{
     fs,
@@ -121,19 +122,12 @@ pub fn list(folder: &str) -> Result<Vec<Summary>, String> {
             })
         })
         .collect();
-    out.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
+    out.sort_by_key(|m| std::cmp::Reverse(m.timestamp));
     Ok(out)
 }
 
 pub fn get(folder: &str, id: &str) -> Result<Full, String> {
-    if id.is_empty() || id.contains(['/', '\\']) || id.starts_with('.') {
-        return Err("Bad message id".into());
-    }
-    let dir = folder_dir(&root(), folder).ok_or_else(|| format!("Unknown folder {folder}"))?;
-    let entry = entries(&dir)
-        .into_iter()
-        .find(|e| e.key == id)
-        .ok_or("This message is gone (moved or deleted in Evolution)")?;
+    let (_, entry) = find(folder, id)?;
     let raw = fs::read(&entry.path).map_err(|e| e.to_string())?;
     let msg = MessageParser::default().parse(&raw).ok_or("Could not read this message")?;
     let (from_name, from_addr) = sender(&msg);
@@ -164,6 +158,35 @@ pub fn get(folder: &str, id: &str) -> Result<Full, String> {
         text,
         attachments,
     })
+}
+
+/// Adds and removes flags (`S` seen, `F` flagged) by renaming the message
+/// file. A message still in `new/` moves to `cur/`, as the Maildir spec says.
+pub fn set_flags(folder: &str, id: &str, add: &str, remove: &str) -> Result<(), String> {
+    if !add.chars().chain(remove.chars()).all(|c| "FS".contains(c)) {
+        return Err("Unsupported flag".into());
+    }
+    let (dir, entry) = find(folder, id)?;
+    let mut flags: Vec<char> = entry.flags.chars().filter(|c| !remove.contains(*c)).chain(add.chars()).collect();
+    flags.sort_unstable();
+    flags.dedup();
+    let target = dir.join("cur").join(format!("{}:2,{}", entry.key, flags.into_iter().collect::<String>()));
+    if target != entry.path {
+        fs::rename(&entry.path, &target).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn find(folder: &str, id: &str) -> Result<(PathBuf, Entry), String> {
+    if id.is_empty() || id.contains(['/', '\\']) || id.starts_with('.') {
+        return Err("Bad message id".into());
+    }
+    let dir = folder_dir(&root(), folder).ok_or_else(|| format!("Unknown folder {folder}"))?;
+    let entry = entries(&dir)
+        .into_iter()
+        .find(|e| e.key == id)
+        .ok_or("This message was moved or deleted in another app")?;
+    Ok((dir, entry))
 }
 
 /// `Inbox` is the Maildir root, anything else is `.Name`. Rejects names that
@@ -266,6 +289,28 @@ fn long_date(ts: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Flags change by rename only; a message in `new/` moves to `cur/`.
+    #[test]
+    fn set_flags_renames() {
+        let root = std::env::temp_dir().join(format!("glassmail-test-{}", std::process::id()));
+        for sub in ["cur", "new", "tmp"] {
+            fs::create_dir_all(root.join(sub)).unwrap();
+        }
+        fs::write(root.join("new/1700000000.1_1.host"), "Subject: hi\r\n\r\nbody").unwrap();
+        // SAFETY: the only test that touches GLASSMAIL_MAILDIR.
+        unsafe { std::env::set_var("GLASSMAIL_MAILDIR", &root) };
+        let name = || fs::read_dir(root.join("cur")).unwrap().next().unwrap().unwrap().file_name();
+        set_flags("Inbox", "1700000000.1_1.host", "S", "").unwrap();
+        assert_eq!(name(), "1700000000.1_1.host:2,S");
+        set_flags("Inbox", "1700000000.1_1.host", "F", "").unwrap();
+        assert_eq!(name(), "1700000000.1_1.host:2,FS");
+        set_flags("Inbox", "1700000000.1_1.host", "", "S").unwrap();
+        assert_eq!(name(), "1700000000.1_1.host:2,F");
+        assert!(set_flags("Inbox", "1700000000.1_1.host", "T", "").is_err());
+        assert!(set_flags("../etc", "x", "S", "").is_err());
+        fs::remove_dir_all(&root).unwrap();
+    }
 
     /// Smoke test against the real mailbox: `cargo test -- --ignored --nocapture`.
     #[test]
