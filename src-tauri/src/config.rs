@@ -3,6 +3,7 @@
 //! `GLASSMAIL_CONFIG_DIR` and `GLASSMAIL_DATA_DIR` move both (tests use them).
 
 use std::{
+    collections::BTreeMap,
     fs,
     path::PathBuf,
     sync::{LazyLock, RwLock},
@@ -20,10 +21,19 @@ pub struct Config {
     pub maildir: Option<PathBuf>,
     #[serde(default)]
     pub look: Look,
+    #[serde(default)]
+    pub reading: Reading,
+    #[serde(default)]
+    pub pictures: Pictures,
+    /// Action name to key, only where it differs from the default.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub keys: BTreeMap<String, String>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Account {
+    #[serde(default)]
+    pub protocol: Protocol,
     pub address: String,
     #[serde(default)]
     pub name: String,
@@ -31,11 +41,22 @@ pub struct Account {
     pub port: u16,
     pub security: Security,
     pub username: String,
-    /// Delete a message from the server this many days after fetching it; 0 keeps it.
+    /// POP3 only: delete a message from the server this many days after
+    /// fetching it; 0 keeps it. IMAP always leaves mail on the server.
     #[serde(default = "default_keep_days")]
     pub keep_days: u32,
     #[serde(default = "default_check_minutes")]
     pub check_minutes: u32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Protocol {
+    /// Download, keep for `keep_days` on the server, then delete there.
+    #[default]
+    Pop3,
+    /// Download a copy of Inbox, Sent, Drafts and Junk; the server keeps everything.
+    Imap,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
@@ -47,10 +68,56 @@ pub enum Security {
     Starttls,
 }
 
-#[derive(Serialize, Deserialize, Clone, Default)]
+#[derive(Serialize, Deserialize, Clone)]
 pub struct Look {
     #[serde(default)]
     pub theme: Theme,
+    /// Show HTML mail in the dark theme's colours (the sun button undoes it).
+    #[serde(default = "yes")]
+    pub dark_mail: bool,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Look { theme: Theme::default(), dark_mail: true }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct Reading {
+    #[serde(default)]
+    pub mark_read: MarkRead,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum MarkRead {
+    /// As soon as a message is opened.
+    #[default]
+    Open,
+    /// When it has stayed open for a few seconds.
+    Delay,
+    /// Only with the unread key or button.
+    Never,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct Pictures {
+    #[serde(default)]
+    pub policy: PicturePolicy,
+    /// Senders whose pictures load without asking.
+    #[serde(default)]
+    pub trusted: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum PicturePolicy {
+    /// Blocked, with "Load pictures" and "Always for this sender".
+    #[default]
+    Ask,
+    Always,
+    Never,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Default)]
@@ -61,6 +128,10 @@ pub enum Theme {
     Desktop,
     Light,
     Dark,
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn default_keep_days() -> u32 {

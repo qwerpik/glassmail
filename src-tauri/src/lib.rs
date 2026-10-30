@@ -1,21 +1,31 @@
 mod config;
 mod desktop;
 mod fetch;
+mod imap_fetch;
 mod import;
 mod maildir;
 mod pop3;
 mod secrets;
 mod store;
+mod watch;
 
 use std::{
-    path::PathBuf,
+    fs,
+    path::{Path, PathBuf},
     sync::{Mutex, OnceLock, mpsc},
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_notification::NotificationExt;
+use tauri_plugin_opener::OpenerExt;
+
+/// Attachments glassmail won't open itself: things that run. They can still be saved.
+const PROGRAMS: &[&str] = &[
+    "appimage", "bat", "bin", "cmd", "com", "deb", "desktop", "exe", "flatpakref", "jar", "js", "msi", "pl", "ps1", "py",
+    "rb", "rpm", "run", "scr", "sh", "vbs",
+];
 
 /// Wakes the mail checker before its next scheduled check.
 static WAKE: OnceLock<Mutex<mpsc::Sender<()>>> = OnceLock::new();
@@ -73,14 +83,14 @@ async fn test_account(
     password: Option<String>,
     evolution: Option<String>,
 ) -> Result<String, String> {
-    blocking(move || fetch::test(&account, &password_for(password, evolution.as_deref())?)).await
+    blocking(move || fetch::test(&account, &password_for(password, evolution.as_deref(), &account.address)?)).await
 }
 
 #[tauri::command]
-async fn finish_setup(request: SetupRequest) -> Result<import::Imported, String> {
+async fn finish_setup(app: AppHandle, request: SetupRequest) -> Result<import::Imported, String> {
     blocking(move || {
         if let Some(account) = &request.account {
-            let password = password_for(request.password.clone(), request.evolution.as_deref())?;
+            let password = password_for(request.password.clone(), request.evolution.as_deref(), &account.address)?;
             secrets::store(&account.address, &password)?;
         }
         let imported = if request.account.is_some() { import::import(&request.import)? } else { Default::default() };
@@ -94,6 +104,7 @@ async fn finish_setup(request: SetupRequest) -> Result<import::Imported, String>
             c.maildir = request.maildir.as_deref().map(str::trim).filter(|m| !m.is_empty()).map(expand_home);
             c.look.theme = request.theme;
         })?;
+        watch::watch(app, &maildir::root());
         wake();
         Ok(imported)
     })
@@ -101,8 +112,130 @@ async fn finish_setup(request: SetupRequest) -> Result<import::Imported, String>
 }
 
 #[tauri::command]
-async fn set_theme(theme: config::Theme) -> Result<(), String> {
-    blocking(move || config::update(|c| c.look.theme = theme)).await
+async fn get_settings() -> Result<config::Config, String> {
+    blocking(config::get).await
+}
+
+/// Saves the settings window. A new password (or a new address, which needs
+/// one) goes to the keyring; the rest to config.toml.
+#[tauri::command]
+async fn save_settings(app: AppHandle, settings: config::Config, password: Option<String>) -> Result<(), String> {
+    blocking(move || {
+        let before = config::get()?;
+        let password = password.filter(|p| !p.is_empty());
+        if let Some(account) = &settings.account {
+            let moved = before.account.as_ref().is_none_or(|a| a.address != account.address);
+            match (&password, moved) {
+                (Some(p), _) => secrets::store(&account.address, p)?,
+                (None, true) => return Err(format!("Enter the password for {}", account.address)),
+                (None, false) => {}
+            }
+        }
+        let new_root = settings.maildir != before.maildir || settings.account.is_some() != before.account.is_some();
+        config::update(|c| *c = settings)?;
+        if new_root {
+            watch::watch(app, &maildir::root());
+        }
+        wake();
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn trust_sender(address: String) -> Result<(), String> {
+    blocking(move || {
+        let address = address.trim().to_lowercase();
+        config::update(|c| {
+            if !address.is_empty() && !c.pictures.trusted.contains(&address) {
+                c.pictures.trusted.push(address);
+            }
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+async fn move_message(folder: String, id: String, to: String) -> Result<(), String> {
+    blocking(move || maildir::move_to(&folder, &id, &to)).await
+}
+
+#[tauri::command]
+async fn empty_folder(folder: String) -> Result<usize, String> {
+    blocking(move || maildir::empty(&folder)).await
+}
+
+/// Opens a link from a message in the browser (or mail app for mailto:).
+#[tauri::command]
+fn open_link(app: AppHandle, url: String) -> Result<(), String> {
+    let lower = url.trim().to_lowercase();
+    if !["http://", "https://", "mailto:"].iter().any(|s| lower.starts_with(s)) {
+        return Err("Only web and mail links open from messages".into());
+    }
+    app.opener().open_url(url.trim(), None::<&str>).map_err(|e| e.to_string())
+}
+
+/// Opens an attachment with its usual app, from a private copy in the cache.
+#[tauri::command]
+async fn open_attachment(app: AppHandle, folder: String, id: String, index: usize) -> Result<(), String> {
+    let path = blocking(move || {
+        let (name, bytes) = maildir::attachment(&folder, &id, index)?;
+        let name = safe_name(&name);
+        let ext = Path::new(&name).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if PROGRAMS.contains(&ext.as_str()) {
+            return Err(format!("glassmail doesn't open programs from mail (.{ext}). Save it if you trust the sender."));
+        }
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or_default();
+        let dir = dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("glassmail/attachments").join(stamp.to_string());
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let path = dir.join(name);
+        fs::write(&path, bytes).map_err(|e| e.to_string())?;
+        Ok(path)
+    })
+    .await?;
+    app.opener().open_path(path.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
+}
+
+/// Saves an attachment to Downloads (never over an existing file); returns its path.
+#[tauri::command]
+async fn save_attachment(folder: String, id: String, index: usize) -> Result<String, String> {
+    blocking(move || {
+        let (name, bytes) = maildir::attachment(&folder, &id, index)?;
+        let dir = dirs::download_dir().or_else(dirs::home_dir).ok_or("No Downloads folder")?;
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let path = free_path(&dir, &safe_name(&name));
+        fs::write(&path, bytes).map_err(|e| e.to_string())?;
+        Ok(path.to_string_lossy().into_owned())
+    })
+    .await
+}
+
+#[tauri::command]
+fn reveal(app: AppHandle, path: String) -> Result<(), String> {
+    app.opener().reveal_item_in_dir(path).map_err(|e| e.to_string())
+}
+
+/// A file name from a message, made safe to write: no folders, no control characters.
+fn safe_name(name: &str) -> String {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let clean: String = base.chars().filter(|c| !c.is_control()).collect::<String>().trim().trim_start_matches('.').to_string();
+    if clean.is_empty() { "attachment".into() } else { clean }
+}
+
+/// `dir/name`, or `dir/name (2).ext` and so on when that's taken.
+fn free_path(dir: &Path, name: &str) -> PathBuf {
+    let path = dir.join(name);
+    if !path.exists() {
+        return path;
+    }
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
+        _ => (name.to_string(), String::new()),
+    };
+    (2..)
+        .map(|n| dir.join(format!("{stem} ({n}){ext}")))
+        .find(|p| !p.exists())
+        .unwrap_or(path)
 }
 
 #[tauri::command]
@@ -140,12 +273,13 @@ async fn desktop() -> Result<desktop::Desktop, String> {
     blocking(|| Ok(desktop::read())).await
 }
 
-/// A password typed in setup, or the one Evolution saved for the account.
-fn password_for(typed: Option<String>, evolution: Option<&str>) -> Result<String, String> {
+/// A password just typed, else the one Evolution saved for the account,
+/// else the one glassmail already keeps for this address.
+fn password_for(typed: Option<String>, evolution: Option<&str>, address: &str) -> Result<String, String> {
     match (typed.filter(|p| !p.is_empty()), evolution) {
         (Some(p), _) => Ok(p),
         (None, Some(source)) => secrets::evolution_password(source),
-        (None, None) => Err("Enter the password for this account".into()),
+        (None, None) => secrets::password(address).map_err(|_| "Enter the password for this account".to_string()),
     }
 }
 
@@ -216,13 +350,25 @@ pub fn run() {
             let _ = WAKE.set(Mutex::new(tx));
             let handle = app.handle().clone();
             std::thread::spawn(move || checker(handle, rx));
+            let root = maildir::root();
+            if root.is_dir() {
+                watch::watch(app.handle().clone(), &root);
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             setup_state,
             test_account,
             finish_setup,
-            set_theme,
+            get_settings,
+            save_settings,
+            trust_sender,
+            move_message,
+            empty_folder,
+            open_link,
+            open_attachment,
+            save_attachment,
+            reveal,
             check_mail,
             mail_status,
             list_folders,

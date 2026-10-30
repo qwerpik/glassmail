@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use leptos::{ev, prelude::*, task::spawn_local};
 
-use crate::api::{self, Account, Detected, Security, SetupRequest, Theme};
+use crate::api::{self, Account, Detected, Protocol, Security, SetupRequest, Theme};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Step {
@@ -53,6 +53,7 @@ pub fn Onboarding(
     let host = RwSignal::new(String::new());
     let port = RwSignal::new(String::from("995"));
     let security = RwSignal::new(Security::Tls);
+    let protocol = RwSignal::new(Protocol::Pop3);
     let username = RwSignal::new(String::new());
     let host_edited = RwSignal::new(false);
 
@@ -70,6 +71,7 @@ pub fn Onboarding(
         });
     };
     let manual_account = move || Account {
+        protocol: protocol.get_untracked(),
         address: address.get_untracked().trim().to_string(),
         name: String::new(),
         host: host.get_untracked().trim().to_string(),
@@ -100,7 +102,7 @@ pub fn Onboarding(
     };
     // Enter moves on, as in a form; 1, 2, 3 pick a look.
     let enter_found = found.clone();
-    window_event_listener(ev::keydown, move |e| {
+    let enter_listener = window_event_listener(ev::keydown, move |e| {
         let key = e.key();
         let ok = matches!(probe.get_untracked(), Probe::Ok(_));
         match (step.get_untracked(), key.as_str()) {
@@ -129,6 +131,8 @@ pub fn Onboarding(
         }
         e.prevent_default();
     });
+    // Without this, Enter on the mail window would still "finish" setup.
+    on_cleanup(move || enter_listener.remove());
 
     let steps_total = move || if account.get().is_some() || step.get() == Step::Import { 3 } else { 2 };
 
@@ -195,7 +199,7 @@ pub fn Onboarding(
         let on_address = move |ev| {
             let value = event_target_value(&ev);
             if !host_edited.get_untracked() {
-                host.set(guess_host(&value));
+                host.set(guess_host(&value, protocol.get_untracked()));
             }
             address.set(value);
         };
@@ -213,13 +217,28 @@ pub fn Onboarding(
             </label>
             {move || gmail().then(|| view! {
                 <p class="gm-note">
-                    "Gmail needs POP turned on in its settings and an app password (Google Account, Security, App passwords). "
+                    "Gmail: pick IMAP below and use an app password (Google Account, Security, App passwords). "
                     "Or forward your Gmail to another address and add that one here."
                 </p>
             })}
+            <label class="gm-field">
+                <span>"Protocol"</span>
+                <select on:change=move |ev| {
+                    let p = if event_target_value(&ev) == "imap" { Protocol::Imap } else { Protocol::Pop3 };
+                    protocol.set(p);
+                    port.set(default_port(p, security.get_untracked()).to_string());
+                    if !host_edited.get_untracked() {
+                        host.set(guess_host(&address.get_untracked(), p));
+                    }
+                    probe.set(Probe::Idle);
+                }>
+                    <option value="pop3" selected=move || protocol.get() == Protocol::Pop3>"POP3: download, then remove from the server after 14 days"</option>
+                    <option value="imap" selected=move || protocol.get() == Protocol::Imap>"IMAP: download a copy, keep everything on the server"</option>
+                </select>
+            </label>
             <div class="gm-fields">
                 <label class="gm-field">
-                    <span>"Incoming server (POP)"</span>
+                    <span>"Incoming server"</span>
                     <input prop:value=move || host.get() on:input=move |ev| { host_edited.set(true); host.set(event_target_value(&ev)) } />
                 </label>
                 <label class="gm-field">
@@ -237,7 +256,7 @@ pub fn Onboarding(
                     <select on:change=move |ev| {
                         let s = if event_target_value(&ev) == "starttls" { Security::Starttls } else { Security::Tls };
                         security.set(s);
-                        port.set(if s == Security::Tls { "995".into() } else { "110".into() });
+                        port.set(default_port(protocol.get_untracked(), s).to_string());
                     }>
                         <option value="tls" selected=move || security.get() == Security::Tls>"TLS"</option>
                         <option value="starttls" selected=move || security.get() == Security::Starttls>"STARTTLS"</option>
@@ -427,17 +446,27 @@ pub fn Onboarding(
     }
 }
 
-/// A likely POP server for an address; the form lets people change it.
-fn guess_host(address: &str) -> String {
+/// A likely server for an address; the form lets people change it.
+fn guess_host(address: &str, protocol: Protocol) -> String {
     let domain = address.rsplit_once('@').map(|(_, d)| d.trim().to_lowercase()).unwrap_or_default();
+    let imap = protocol == Protocol::Imap;
     match domain.as_str() {
         "" => String::new(),
         "cock.li" | "airmail.cc" | "firemail.cc" => "mail.cock.li".into(),
-        "gmail.com" | "googlemail.com" => "pop.gmail.com".into(),
+        "gmail.com" | "googlemail.com" => if imap { "imap.gmail.com" } else { "pop.gmail.com" }.into(),
         "outlook.com" | "hotmail.com" | "live.com" | "msn.com" => "outlook.office365.com".into(),
-        "yahoo.com" => "pop.mail.yahoo.com".into(),
-        "gmx.com" | "gmx.net" | "gmx.de" => "pop.gmx.com".into(),
-        d => format!("pop.{d}"),
+        "yahoo.com" => if imap { "imap.mail.yahoo.com" } else { "pop.mail.yahoo.com" }.into(),
+        "gmx.com" | "gmx.net" | "gmx.de" => if imap { "imap.gmx.com" } else { "pop.gmx.com" }.into(),
+        d => format!("{}.{d}", if imap { "imap" } else { "pop" }),
+    }
+}
+
+fn default_port(protocol: Protocol, security: Security) -> u16 {
+    match (protocol, security) {
+        (Protocol::Pop3, Security::Tls) => 995,
+        (Protocol::Pop3, Security::Starttls) => 110,
+        (Protocol::Imap, Security::Tls) => 993,
+        (Protocol::Imap, Security::Starttls) => 143,
     }
 }
 

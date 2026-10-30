@@ -1,6 +1,6 @@
 //! Calls into the Tauri backend (`src-tauri/src/lib.rs`) and the data it returns.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use wasm_bindgen::{JsCast, prelude::*};
@@ -49,6 +49,7 @@ pub struct Full {
 
 #[derive(Clone, PartialEq, Deserialize)]
 pub struct Attachment {
+    pub index: usize,
     pub name: String,
     pub size: usize,
 }
@@ -73,6 +74,14 @@ pub enum Theme {
     Dark,
 }
 
+#[derive(Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Protocol {
+    #[default]
+    Pop3,
+    Imap,
+}
+
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Security {
@@ -82,6 +91,8 @@ pub enum Security {
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Account {
+    #[serde(default)]
+    pub protocol: Protocol,
     pub address: String,
     pub name: String,
     pub host: String,
@@ -90,6 +101,53 @@ pub struct Account {
     pub username: String,
     pub keep_days: u32,
     pub check_minutes: u32,
+}
+
+/// Everything in config.toml (see `src-tauri/src/config.rs`); no passwords.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Settings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<Account>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maildir: Option<String>,
+    pub look: Look,
+    pub reading: Reading,
+    pub pictures: Pictures,
+    #[serde(default)]
+    pub keys: BTreeMap<String, String>,
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Look {
+    pub theme: Theme,
+    pub dark_mail: bool,
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Reading {
+    pub mark_read: MarkRead,
+}
+
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MarkRead {
+    Open,
+    Delay,
+    Never,
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Pictures {
+    pub policy: PicturePolicy,
+    pub trusted: Vec<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PicturePolicy {
+    Ask,
+    Always,
+    Never,
 }
 
 #[derive(Clone, PartialEq, Deserialize)]
@@ -182,6 +240,41 @@ struct FinishArgs<'a> {
     request: &'a SetupRequest,
 }
 
+#[derive(Serialize)]
+struct SaveArgs<'a> {
+    settings: &'a Settings,
+    password: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+struct AddressArgs<'a> {
+    address: &'a str,
+}
+
+#[derive(Serialize)]
+struct MoveArgs<'a> {
+    folder: &'a str,
+    id: &'a str,
+    to: &'a str,
+}
+
+#[derive(Serialize)]
+struct AttachmentArgs<'a> {
+    folder: &'a str,
+    id: &'a str,
+    index: usize,
+}
+
+#[derive(Serialize)]
+struct UrlArgs<'a> {
+    url: &'a str,
+}
+
+#[derive(Serialize)]
+struct PathArgs<'a> {
+    path: &'a str,
+}
+
 async fn call<T: DeserializeOwned>(cmd: &str, args: impl Serialize) -> Result<T, String> {
     let args = serde_wasm_bindgen::to_value(&args).map_err(|e| e.to_string())?;
     let value = invoke(cmd, args)
@@ -232,18 +325,65 @@ pub async fn mail_status() -> Option<MailStatus> {
     call("mail_status", NoArgs {}).await.ok().flatten()
 }
 
+pub async fn get_settings() -> Result<Settings, String> {
+    call("get_settings", NoArgs {}).await
+}
+
+/// `password`: only when it changes (or the address does).
+pub async fn save_settings(settings: Settings, password: Option<String>) -> Result<(), String> {
+    call("save_settings", SaveArgs { settings: &settings, password: password.as_deref() }).await
+}
+
+pub async fn trust_sender(address: String) -> Result<(), String> {
+    call("trust_sender", AddressArgs { address: &address }).await
+}
+
+pub async fn move_message(folder: String, id: String, to: String) -> Result<(), String> {
+    call("move_message", MoveArgs { folder: &folder, id: &id, to: &to }).await
+}
+
+pub async fn empty_folder(folder: String) -> Result<usize, String> {
+    call("empty_folder", FolderArgs { folder: &folder }).await
+}
+
+pub async fn open_link(url: String) -> Result<(), String> {
+    call("open_link", UrlArgs { url: &url }).await
+}
+
+pub async fn open_attachment(folder: String, id: String, index: usize) -> Result<(), String> {
+    call("open_attachment", AttachmentArgs { folder: &folder, id: &id, index }).await
+}
+
+/// Saves to Downloads; returns where.
+pub async fn save_attachment(folder: String, id: String, index: usize) -> Result<String, String> {
+    call("save_attachment", AttachmentArgs { folder: &folder, id: &id, index }).await
+}
+
+pub async fn reveal(path: String) -> Result<(), String> {
+    call("reveal", PathArgs { path: &path }).await
+}
+
 /// Calls `f` with every status the background mail check publishes.
 pub fn on_mail_status(f: impl Fn(MailStatus) + 'static) {
-    let handler = Closure::<dyn Fn(JsValue)>::new(move |event: JsValue| {
-        let payload = js_sys::Reflect::get(&event, &"payload".into()).unwrap_or(JsValue::NULL);
-        if let Ok(status) = serde_wasm_bindgen::from_value(payload) {
-            f(status);
+    listen("mail-status", f);
+}
+
+/// Calls `f` when files in the mail folder change (new mail, another app, by hand).
+pub fn on_mail_changed(f: impl Fn() + 'static) {
+    listen("mail-changed", move |_: ()| f());
+}
+
+fn listen<T: DeserializeOwned>(event: &'static str, f: impl Fn(T) + 'static) {
+    let handler = Closure::<dyn Fn(JsValue)>::new(move |e: JsValue| {
+        let payload = js_sys::Reflect::get(&e, &"payload".into()).unwrap_or(JsValue::NULL);
+        if let Ok(value) = serde_wasm_bindgen::from_value(payload) {
+            f(value);
         }
     });
     let function = handler.as_ref().unchecked_ref::<js_sys::Function>().clone();
     // Lives as long as the window: the listener is never removed.
     handler.forget();
     wasm_bindgen_futures::spawn_local(async move {
-        tauri_listen("mail-status", &function).await;
+        tauri_listen(event, &function).await;
     });
 }

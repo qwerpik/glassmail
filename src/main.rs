@@ -1,8 +1,10 @@
 mod api;
 mod app;
 mod icons;
+mod keys;
 mod onboarding;
 mod search;
+mod settings;
 mod tour;
 
 use app::App;

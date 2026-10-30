@@ -20,7 +20,7 @@ name, which every Maildir client reads, so read/unread and flags already work in
 - [x] Glass only on navigation (sidebar, action bar); mail on solid ground
 - [x] Picks up new mail and theme changes every minute
 
-## v0.2 — Own mailbox (leave Evolution) ✅ mostly
+## v0.2 — Own mailbox (leave Evolution) ✅
 
 - [x] Account setup screen: address, server, port, security; test the connection before saving
 - [x] Password in the system keyring (Secret Service), never in a file
@@ -28,31 +28,32 @@ name, which every Maildir client reads, so read/unread and flags already work in
 - [x] UIDL cache, so nothing is downloaded twice, and Message-ID checks, so nothing is stored twice
 - [x] One-time import of the Evolution and Thunderbird stores, de-duplicated by Message-ID
 - [x] Take over an account Evolution already has (server, login and its saved password), and switch Evolution's copy off
-- [ ] Watch the Maildir for changes instead of polling
+- [x] Watch the Maildir for changes instead of polling (new mail, another app, by hand)
 - [x] Desktop notification for new mail; "Updated 14:53" in the sidebar checks now
-- [ ] IMAP as a second account type
+- [x] IMAP as a second account type: copies Inbox, Sent, Drafts and Junk, read-only on the server
 - [x] Gmail, step 1: setup explains POP with an app password, or forwarding Gmail to another address
-- [ ] Gmail, step 2: add a Gmail account directly (IMAP with Google sign-in / OAuth), including Sent and labels
+- [x] Gmail, step 2a: a Gmail account over IMAP with an app password, Sent and Spam included
+- [ ] Gmail, step 2b: Google sign-in (OAuth) instead of an app password; needs a registered Google client
 
-## v0.3 — Settings and first run
+## v0.3 — Settings and first run ✅
 
-- [ ] Settings window in the glass style, also reachable with `,`
-- [ ] Keyboard shortcuts: every action with its key, change any of them, clashes flagged, reset to defaults
-- [ ] Look: follow the desktop, or always light, or always dark; HTML mail in dark mode on or off by default
-- [ ] Pictures: always ask, always load, or never; the list of trusted senders, with remove
-- [ ] Mail: how often to check, mark as read on open (right away, after a few seconds, or never)
-- [x] Settings live in `~/.config/glassmail/config.toml`, so they can sit in your dotfiles (account and look so far)
+- [x] Settings window in the glass style, also reachable with `,`; arrow keys switch tabs, Ctrl+Enter saves
+- [x] Keyboard shortcuts: every action with its key, change any of them, clashes flagged, reset to defaults
+- [x] Look: follow the desktop, or always light, or always dark; HTML mail in dark mode on or off by default
+- [x] Pictures: always ask, always load, or never; the list of trusted senders, with remove
+- [x] Mail: account and server, how often to check, how long POP mail stays on the server, mark as read on open (right away, after 3 seconds, or never)
+- [x] Settings live in `~/.config/glassmail/config.toml`, so they can sit in your dotfiles
 - [x] First run: a welcome on your own wallpaper, then connect your mail (the v0.2 account setup) or point at an existing Maildir
 - [x] First run: pick the look with a live preview (desktop, light, dark)
 - [x] First run: a short interactive tour of the sidebar, search, the list and the reading pane, with their keys; skippable, `?` replays it
 
-## v0.4 — Everyday actions
+## v0.4 — Everyday actions ✅
 
-- [ ] Archive, delete to Trash, move to folder, Empty Trash
-- [ ] Undo toast for every destructive action
-- [ ] Shortcuts: `e` archive, `#` delete
-- [ ] Links open in the browser; attachments open or save
-- [ ] Junk folder with "Not junk"
+- [x] Archive, move to Trash, move to any folder (typing a new name makes it), Empty Trash and Empty Junk with a confirmation
+- [x] Undo toast for every move; `z` undoes
+- [x] Shortcuts: `e` archive, `#` or Delete to Trash, `v` move, `!` junk, `z` undo, `r` check now, `,` Settings
+- [x] Links open in the browser; attachments open with their app or save to Downloads (programs only save)
+- [x] Junk folder with "Not junk"; `!` marks a message as junk
 
 ## v0.5 — Write and send
 

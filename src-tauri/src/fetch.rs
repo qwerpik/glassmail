@@ -1,6 +1,7 @@
-//! Checking mail: download what's new over POP3 into the own Maildir, skip
-//! messages that are already there, and delete from the server what was
-//! fetched more than `keep_days` ago (Evolution's "leave on server" rule).
+//! Checking mail: download what's new into the own Maildir and skip messages
+//! that are already there. Over POP3, also delete from the server what was
+//! fetched more than `keep_days` ago (Evolution's "leave on server" rule);
+//! IMAP is in `imap_fetch`.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -13,7 +14,8 @@ use mail_parser::{Address, MessageParser};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    config::{self, Account},
+    config::{self, Account, Protocol},
+    imap_fetch,
     pop3::Pop3,
     store,
 };
@@ -31,7 +33,22 @@ pub struct Report {
     pub deleted: usize,
 }
 
+/// Logs in once and says what's there, without copying anything.
 pub fn test(account: &Account, password: &str) -> Result<String, String> {
+    match account.protocol {
+        Protocol::Pop3 => test_pop(account, password),
+        Protocol::Imap => imap_fetch::test(account, password),
+    }
+}
+
+pub fn check(account: &Account, password: &str) -> Result<Report, String> {
+    match account.protocol {
+        Protocol::Pop3 => check_pop(account, password),
+        Protocol::Imap => imap_fetch::check(account, password),
+    }
+}
+
+fn test_pop(account: &Account, password: &str) -> Result<String, String> {
     let mut pop = Pop3::connect(&account.host, account.port, account.security)?;
     pop.login(&account.username, password)?;
     let count = pop.uidl()?.len();
@@ -42,7 +59,7 @@ pub fn test(account: &Account, password: &str) -> Result<String, String> {
     })
 }
 
-pub fn check(account: &Account, password: &str) -> Result<Report, String> {
+fn check_pop(account: &Account, password: &str) -> Result<Report, String> {
     let root = config::mail_dir();
     store::ensure(&root).map_err(|e| e.to_string())?;
     let mut state = load(account);
@@ -90,7 +107,8 @@ pub fn check(account: &Account, password: &str) -> Result<Report, String> {
     Ok(report)
 }
 
-fn describe(raw: &[u8]) -> String {
+/// "Sender: Subject" for a notification.
+pub fn describe(raw: &[u8]) -> String {
     let Some(msg) = MessageParser::default().parse_headers(raw) else { return "New message".into() };
     let from = msg.from().and_then(Address::first);
     let sender = from.and_then(|a| a.name().or(a.address())).unwrap_or("Someone");

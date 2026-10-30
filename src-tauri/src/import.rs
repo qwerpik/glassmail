@@ -13,7 +13,7 @@ use mail_parser::mailbox::mbox::MessageIterator;
 use serde::Serialize;
 
 use crate::{
-    config::{self, Account, Security},
+    config::{self, Account, Protocol, Security},
     secrets, store,
 };
 
@@ -192,6 +192,7 @@ fn evolution_accounts(sources: &Path) -> Vec<FoundAccount> {
                 has_password: secrets::evolution_password(uid).is_ok(),
                 enabled: get(src, "Data Source", "Enabled") != "false",
                 account: Account {
+                    protocol: Protocol::Pop3,
                     address,
                     name: identity.map(|i| get(i, "Mail Identity", "Name")).unwrap_or_default(),
                     host: get(src, "Authentication", "Host"),

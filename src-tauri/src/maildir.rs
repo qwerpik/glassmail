@@ -54,6 +54,8 @@ pub struct Full {
 
 #[derive(Serialize)]
 pub struct Attachment {
+    /// Its place among the message's attachments, for opening or saving it.
+    index: usize,
     name: String,
     size: usize,
 }
@@ -169,7 +171,8 @@ pub fn get(folder: &str, id: &str) -> Result<Full, String> {
         .attachments()
         .enumerate()
         .filter(|(i, p)| !inline.contains(i) && (!p.is_message() || p.attachment_name().is_some()))
-        .map(|(_, p)| Attachment {
+        .map(|(index, p)| Attachment {
+            index,
             name: p.attachment_name().unwrap_or("Untitled").to_string(),
             size: p.len(),
         })
@@ -203,6 +206,44 @@ fn image_type(part: &mail_parser::MessagePart) -> Option<String> {
     let sub = ct.subtype()?;
     (ct.ctype().eq_ignore_ascii_case("image") && sub.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c)))
         .then(|| format!("image/{}", sub.to_ascii_lowercase()))
+}
+
+/// Moves a message to another folder, made when it doesn't exist yet. The
+/// file keeps its name, so its flags and its id stay the same.
+pub fn move_to(folder: &str, id: &str, to: &str) -> Result<(), String> {
+    let to = to.trim();
+    if to.is_empty() || to.contains(['/', '\\', '#']) || to.starts_with('.') || to.contains("..") || to == folder {
+        return Err(format!("Can't move to “{to}”"));
+    }
+    let (_, entry) = find(folder, id)?;
+    let target = crate::store::folder(&root(), to);
+    crate::store::ensure(&target).map_err(|e| e.to_string())?;
+    let sub = entry.path.parent().and_then(Path::file_name).ok_or("Bad message path")?;
+    let name = entry.path.file_name().ok_or("Bad message path")?;
+    fs::rename(&entry.path, target.join(sub).join(name)).map_err(|e| e.to_string())
+}
+
+/// Deletes every message in Trash or Junk for good. Returns how many.
+pub fn empty(folder: &str) -> Result<usize, String> {
+    if folder != "Trash" && folder != "Junk" {
+        return Err("Only Trash and Junk can be emptied".into());
+    }
+    let dir = folder_dir(&root(), folder).ok_or_else(|| format!("There's no {folder} folder"))?;
+    let all = entries(&dir);
+    for e in &all {
+        fs::remove_file(&e.path).map_err(|e| e.to_string())?;
+    }
+    Ok(all.len())
+}
+
+/// An attachment's file name and bytes.
+pub fn attachment(folder: &str, id: &str, index: usize) -> Result<(String, Vec<u8>), String> {
+    let (_, entry) = find(folder, id)?;
+    let raw = fs::read(&entry.path).map_err(|e| e.to_string())?;
+    let msg = MessageParser::default().parse(&raw).ok_or("Could not read this message")?;
+    let part = msg.attachments().nth(index).ok_or("This attachment is gone")?;
+    let name = part.attachment_name().unwrap_or("attachment").to_string();
+    Ok((name, part.contents().to_vec()))
 }
 
 /// Adds and removes flags (`S` seen, `F` flagged) by renaming the message
@@ -335,9 +376,11 @@ fn long_date(ts: i64) -> String {
 mod tests {
     use super::*;
 
-    /// Flags change by rename only; a message in `new/` moves to `cur/`.
+    /// Flags change by rename only (a message in `new/` moves to `cur/`), moves
+    /// keep the id and flags, and only Trash and Junk can be emptied. One test,
+    /// since it points GLASSMAIL_MAILDIR at its own folder.
     #[test]
-    fn set_flags_renames() {
+    fn flags_moves_and_emptying() {
         let root = std::env::temp_dir().join(format!("glassmail-test-{}", std::process::id()));
         for sub in ["cur", "new", "tmp"] {
             fs::create_dir_all(root.join(sub)).unwrap();
@@ -345,15 +388,25 @@ mod tests {
         fs::write(root.join("new/1700000000.1_1.host"), "Subject: hi\r\n\r\nbody").unwrap();
         // SAFETY: the only test that touches GLASSMAIL_MAILDIR.
         unsafe { std::env::set_var("GLASSMAIL_MAILDIR", &root) };
-        let name = || fs::read_dir(root.join("cur")).unwrap().next().unwrap().unwrap().file_name();
-        set_flags("Inbox", "1700000000.1_1.host", "S", "").unwrap();
-        assert_eq!(name(), "1700000000.1_1.host:2,S");
-        set_flags("Inbox", "1700000000.1_1.host", "F", "").unwrap();
-        assert_eq!(name(), "1700000000.1_1.host:2,FS");
-        set_flags("Inbox", "1700000000.1_1.host", "", "S").unwrap();
-        assert_eq!(name(), "1700000000.1_1.host:2,F");
-        assert!(set_flags("Inbox", "1700000000.1_1.host", "T", "").is_err());
+        let id = "1700000000.1_1.host";
+        let name = |dir: &str| fs::read_dir(root.join(dir)).unwrap().next().unwrap().unwrap().file_name();
+        set_flags("Inbox", id, "S", "").unwrap();
+        assert_eq!(name("cur"), "1700000000.1_1.host:2,S");
+        set_flags("Inbox", id, "F", "").unwrap();
+        assert_eq!(name("cur"), "1700000000.1_1.host:2,FS");
+        set_flags("Inbox", id, "", "S").unwrap();
+        assert_eq!(name("cur"), "1700000000.1_1.host:2,F");
+        assert!(set_flags("Inbox", id, "T", "").is_err());
         assert!(set_flags("../etc", "x", "S", "").is_err());
+
+        move_to("Inbox", id, "Archive").unwrap();
+        assert_eq!(name(".Archive/cur"), "1700000000.1_1.host:2,F");
+        assert_eq!(list("Archive").unwrap().len(), 1);
+        move_to("Archive", id, "Trash").unwrap();
+        assert!(move_to("Trash", id, "../escape").is_err());
+        assert!(empty("Inbox").is_err());
+        assert_eq!(empty("Trash").unwrap(), 1);
+        assert!(list("Trash").unwrap().is_empty());
         fs::remove_dir_all(&root).unwrap();
     }
 
