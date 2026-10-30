@@ -228,14 +228,24 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
     let list_height = RwSignal::new(800i32);
 
     let mailboxes = LocalResource::new(api::list_folders);
-    // Tagged with its place, so a list still loading never shows under the next folder's name.
-    let messages = LocalResource::new(move || {
-        let p = place.get();
-        async move {
+    // Tagged with its place, so a list still loading never shows under the next
+    // folder's name. Loaded by hand: as a resource keyed on `place` it didn't
+    // reload when the folder changed.
+    let messages = RwSignal::new(None::<(Place, Result<Vec<Summary>, String>)>);
+    let loads = StoredValue::new(0u64);
+    let load = move || {
+        let p = place.get_untracked();
+        let n = loads.get_value() + 1;
+        loads.set_value(n);
+        spawn_local(async move {
             let list = api::list_messages(p.account.clone(), p.folder.clone()).await;
-            (p, list)
-        }
-    });
+            // A newer load wins over an older one that answers late.
+            if loads.get_value() == n {
+                messages.set(Some((p, list)));
+            }
+        });
+    };
+    load();
     let talk = LocalResource::new(move || {
         let (p, id) = (place.get_untracked(), selected.get());
         generation.track();
@@ -247,7 +257,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
         }
     });
     let refresh = move || {
-        messages.refetch();
+        load();
         mailboxes.refetch();
         generation.update(|g| *g += 1);
     };
@@ -279,7 +289,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                 && let Some(first) = list.first()
             {
                 place.set(Place { account: first.account.clone(), folder: "Inbox".into() });
-                messages.refetch();
+                load();
             }
         }
     });
@@ -693,8 +703,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
         selected.set(None);
         query.set(String::new());
         place.set(Place { account, folder: name });
-        // The list doesn't always reload on its own when the place changes.
-        messages.refetch();
+        load();
         if let Some(el) = list_box.get_untracked() {
             el.set_scroll_top(0);
         }

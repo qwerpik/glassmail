@@ -55,21 +55,30 @@ name, which every Maildir client reads, so read/unread and flags already work in
 - [x] Links open in the browser; attachments open with their app or save to Downloads (programs only save)
 - [x] Junk folder with "Not junk"; `!` marks a message as junk
 
-## v0.5 — Write and send
+## v0.5 — Write and send ✅
 
-- [ ] Compose sheet (glass, slides over the reading pane)
-- [ ] Reply, reply all, forward with quoting
-- [ ] SMTP send (`lettre`), copy saved to Sent
-- [ ] Drafts saved while typing
-- [ ] Attachments by drag and drop
-- [ ] Signature
+- [x] Compose sheet, slides over the reading pane (solid: it holds text, so no glass)
+- [x] Reply, reply all, forward with quoting; forwards keep the attachments
+- [x] SMTP send (`lettre`, TLS or STARTTLS), copy saved to Sent, the answered message marked replied or forwarded
+- [x] Drafts saved while typing; `c` in Drafts carries on with one
+- [x] Attachments from the file picker or dropped on the window
+- [x] Signature (Settings → Writing)
+- [x] The sending server comes from Evolution when an account is taken over, else it's guessed; Check connection tries both servers
 
-## v0.6 — Scale
+## v0.6 — Scale ✅
 
-- [ ] Full-text search index (`tantivy`) with `from:`, `has:attachment`, date ranges
-- [ ] Virtualised list for folders with 10,000+ messages
-- [ ] Conversations (threading by References / In-Reply-To)
-- [ ] Multiple accounts in one sidebar
+- [x] Full-text search index (`tantivy`) with `from:`, `to:`, `subject:`, `has:attachment`, `is:unread`, `is:flagged`, `after:` and `before:`
+- [x] Virtualised list for folders with 10,000+ messages, and a header cache so they open fast (10,000 in about two seconds)
+- [x] Conversations (threading by References / In-Reply-To) across folders, your replies in Sent included; can be turned off
+- [x] Multiple accounts in one sidebar, each with its own Maildir; add and remove them in Settings
+- [x] `imap` 3, without the old `imap-proto` that newer Rust will reject
+
+## v0.7 — Next
+
+- [ ] Address suggestions from mail you've had, while typing To
+- [ ] Search across all folders (`in:all`)
+- [ ] HTML replies that keep the formatting of the quote
+- [ ] Unified Inbox for all accounts
 
 ## Design polish (alongside)
 
@@ -77,8 +86,9 @@ name, which every Maildir client reads, so read/unread and flags already work in
 - [ ] Refraction on the action bar (WebGL), the "liquid" part of liquid glass
 - [ ] Optional see-through window with compositor blur (Hyprland, KDE, GNOME)
 - [x] Theme follows the desktop (Omarchy colours, light or dark per theme)
-- [ ] Theme setting: follow the desktop, or force light or dark
-- [ ] Sheet and selection animations, respecting reduced motion
+- [x] Theme setting: follow the desktop, or force light or dark
+- [x] Unslop pass: quiet neutral glass, 4px grid, weights 400/500, the desktop's monospace for dates and counts
+- [ ] Sheet and selection animations, respecting reduced motion (the compose sheet has one)
 - [ ] Accessibility pass: screen reader labels, focus order, contrast in both themes
 - [ ] Translations, Polish first
 
