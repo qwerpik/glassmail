@@ -2,7 +2,7 @@
 //! by hand, shows up at once instead of on the next minute's refresh.
 
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Mutex, mpsc},
     time::Duration,
 };
@@ -13,9 +13,9 @@ use tauri::{AppHandle, Emitter};
 /// The one active watcher; replacing it stops the old one and its thread.
 static WATCHER: Mutex<Option<RecommendedWatcher>> = Mutex::new(None);
 
-/// Watches `root` and sends `mail-changed` (bursts merged) when files come,
-/// go or are renamed (Maildir flags live in file names).
-pub fn watch(app: AppHandle, root: &Path) {
+/// Watches every Maildir in `roots` and sends `mail-changed` (bursts merged)
+/// when files come, go or are renamed (Maildir flags live in file names).
+pub fn watch(app: AppHandle, roots: &[PathBuf]) {
     let (tx, rx) = mpsc::channel::<()>();
     let watcher = notify::recommended_watcher(move |event: notify::Result<Event>| {
         let Ok(event) = event else { return };
@@ -27,8 +27,8 @@ pub fn watch(app: AppHandle, root: &Path) {
         }
     });
     let Ok(mut watcher) = watcher else { return };
-    if watcher.watch(root, RecursiveMode::Recursive).is_err() {
-        return;
+    for root in roots {
+        let _ = watcher.watch(root, RecursiveMode::Recursive);
     }
     if let Ok(mut current) = WATCHER.lock() {
         *current = Some(watcher);

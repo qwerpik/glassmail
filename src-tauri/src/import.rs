@@ -13,7 +13,7 @@ use mail_parser::mailbox::mbox::MessageIterator;
 use serde::Serialize;
 
 use crate::{
-    config::{self, Account, Protocol, Security},
+    config::{self, Account, Protocol, Security, Smtp},
     secrets, store,
 };
 
@@ -77,14 +77,14 @@ pub fn detect() -> Detected {
     found
 }
 
-/// Copies the chosen stores (ids from [`detect`]) into the own Maildir.
-pub fn import(ids: &[String]) -> Result<Imported, String> {
-    let root = config::mail_dir();
+/// Copies the chosen stores (ids from [`detect`]) into an account's own Maildir.
+pub fn import(account: &Account, ids: &[String]) -> Result<Imported, String> {
+    let root = config::mail_dir(account);
     store::ensure(&root).map_err(|e| e.to_string())?;
-    let mut known = store::keys(&root);
+    let mut known = store::Known::read(&root);
     let mut done = Imported::default();
     let mut keep = |folder: &str, raw: &[u8], flags: Option<String>| -> Result<(), String> {
-        if known.insert(store::key(raw)) {
+        if known.insert(folder, store::key(raw)) {
             store::deliver(&store::folder(&root, folder), raw, flags.as_deref()).map_err(|e| e.to_string())?;
             done.added += 1;
         } else {
@@ -182,16 +182,18 @@ fn evolution_accounts(sources: &Path) -> Vec<FoundAccount> {
             let identity = all.get(&get(src, "Mail Account", "IdentityUid"));
             let address = identity.map(|i| get(i, "Mail Identity", "Address")).filter(|a| !a.is_empty())
                 .unwrap_or_else(|| get(src, "Authentication", "User"));
+            // The identity names the SMTP server it sends with.
+            let transport = identity.and_then(|i| all.get(&get(i, "Mail Submission", "TransportUid")));
+            let smtp = transport.map(|t| Smtp {
+                host: get(t, "Authentication", "Host"),
+                port: get(t, "Authentication", "Port").parse().unwrap_or(465),
+                security: if get(t, "Security", "Method") == "starttls-on-standard-port" { Security::Starttls } else { Security::Tls },
+            });
             let keep_days = match get(src, "Pop3 Backend", "KeepOnServer").as_str() {
                 "true" => get(src, "Pop3 Backend", "DeleteAfterDays").parse().unwrap_or(0),
                 _ => 1,
             };
-            Some(FoundAccount {
-                app: "Evolution".into(),
-                source: uid.clone(),
-                has_password: secrets::evolution_password(uid).is_ok(),
-                enabled: get(src, "Data Source", "Enabled") != "false",
-                account: Account {
+            let mut account = Account {
                     protocol: Protocol::Pop3,
                     address,
                     name: identity.map(|i| get(i, "Mail Identity", "Name")).unwrap_or_default(),
@@ -201,7 +203,16 @@ fn evolution_accounts(sources: &Path) -> Vec<FoundAccount> {
                     username: get(src, "Authentication", "User"),
                     keep_days,
                     check_minutes: 5,
-                },
+                    store: "mail".into(),
+                    smtp: Smtp::default(),
+            };
+            account.smtp = smtp.filter(|s| !s.host.is_empty()).unwrap_or_else(|| account.guess_smtp());
+            Some(FoundAccount {
+                app: "Evolution".into(),
+                source: uid.clone(),
+                has_password: secrets::evolution_password(uid).is_ok(),
+                enabled: get(src, "Data Source", "Enabled") != "false",
+                account,
             })
         })
         .collect()

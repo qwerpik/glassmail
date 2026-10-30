@@ -1,10 +1,14 @@
-use std::time::Duration;
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 use leptos::{ev, html, prelude::*, task::spawn_local};
 use wasm_bindgen::{JsCast, prelude::Closure};
-use web_sys::{Element, HtmlElement, HtmlIFrameElement, MouseEvent, ScrollIntoViewOptions, ScrollLogicalPosition};
+use web_sys::{Element, HtmlElement, HtmlIFrameElement, MouseEvent};
 
-use crate::api::{self, Desktop, Full, MailStatus, MarkRead, PicturePolicy, Settings, Summary, Theme};
+use crate::api::{self, Desktop, Draft, Full, MailStatus, MarkRead, PicturePolicy, Settings, Summary, Theme};
+use crate::compose::Compose;
 use crate::keys::{self, Action};
 use crate::onboarding::Onboarding;
 use crate::settings::SettingsSheet;
@@ -133,11 +137,18 @@ fn problem(message: String) -> impl IntoView {
     }
 }
 
-/// A move that can be taken back.
+/// Where the list is: an account (empty: the one Maildir there is) and a folder.
+#[derive(Clone, PartialEq, Default)]
+struct Place {
+    account: String,
+    folder: String,
+}
+
+/// Messages moved together, so they can go back together.
 #[derive(Clone, PartialEq)]
 struct Moved {
-    id: String,
-    from: String,
+    ids: Vec<String>,
+    from: Place,
     to: String,
 }
 
@@ -154,14 +165,51 @@ struct Toast {
     action: Option<ToastAction>,
 }
 
+/// A list row: one message, or a conversation shown by its newest message.
+#[derive(Clone, PartialEq)]
+struct Row {
+    lead: Summary,
+    /// The row's messages in this folder, newest first.
+    ids: Vec<String>,
+    unread: bool,
+    flagged: bool,
+}
+
+/// Height of a list row (`.gm-row` in glass.css); only rows in view are drawn.
+const ROW: i32 = 104;
+/// Rows drawn above and below the visible ones, so fast scrolling stays filled.
+const OVERSCAN: i32 = 6;
+/// The index is asked once typing pauses this long.
+const SEARCH_DELAY: Duration = Duration::from_millis(150);
+
+/// What the messages in the reading pane share.
+#[derive(Clone, Copy)]
+struct Reader {
+    place: RwSignal<Place>,
+    dark: RwSignal<bool>,
+    original_colors: RwSignal<bool>,
+    settings: RwSignal<Option<Settings>>,
+    /// Messages whose pictures were allowed this once.
+    allowed: RwSignal<Vec<String>>,
+    /// Whether an open message has HTML (the colours switch only works there).
+    has_html: RwSignal<bool>,
+    tell: Callback<(String, Option<ToastAction>)>,
+}
+
 /// The mail window: folders, list, reading pane, and the sheets over them.
 #[component]
 fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<Theme>) -> impl IntoView {
-    let folder = RwSignal::new(String::from("Inbox"));
+    let place = RwSignal::new(Place { account: String::new(), folder: "Inbox".into() });
     let selected = RwSignal::new(None::<String>);
     let query = RwSignal::new(String::new());
+    let found = RwSignal::new(None::<(String, Vec<Summary>)>);
+    let generation = RwSignal::new(0u32);
     let original_colors = RwSignal::new(false);
-    let load_pictures = RwSignal::new(false);
+    let allowed = RwSignal::new(Vec::<String>::new());
+    let has_html = RwSignal::new(false);
+    let expanded = RwSignal::new(HashSet::<String>::new());
+    // Unread when opened: they start open in the conversation.
+    let fresh = RwSignal::new(Vec::<String>::new());
     let updated = RwSignal::new(None::<String>);
     let status = RwSignal::new(None::<MailStatus>);
     let viewport = RwSignal::new(0u32);
@@ -169,29 +217,39 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
     let settings_open = RwSignal::new(false);
     let picker = RwSignal::new(false);
     let confirm_empty = RwSignal::new(false);
+    let compose = RwSignal::new(None::<Draft>);
+    let dropped = RwSignal::new(Vec::<String>::new());
     let toast = RwSignal::new(None::<Toast>);
     let toasts = StoredValue::new(0u64);
     let last_move = RwSignal::new(None::<Moved>);
     let search_box = NodeRef::<html::Input>::new();
+    let list_box = NodeRef::<html::Div>::new();
+    let scroll = RwSignal::new(0i32);
+    let list_height = RwSignal::new(800i32);
 
-    let folders = LocalResource::new(api::list_folders);
-    // Tagged with its folder, so a list still loading never shows under the next folder's name.
+    let mailboxes = LocalResource::new(api::list_folders);
+    // Tagged with its place, so a list still loading never shows under the next folder's name.
     let messages = LocalResource::new(move || {
-        let f = folder.get();
-        async move { (f.clone(), api::list_messages(f).await) }
+        let p = place.get();
+        async move {
+            let list = api::list_messages(p.account.clone(), p.folder.clone()).await;
+            (p, list)
+        }
     });
-    let message = LocalResource::new(move || {
-        let (f, id) = (folder.get_untracked(), selected.get());
+    let talk = LocalResource::new(move || {
+        let (p, id) = (place.get_untracked(), selected.get());
+        generation.track();
         async move {
             match id {
-                Some(id) => api::get_message(f, id).await.map(Some),
+                Some(id) => api::conversation(p.account, p.folder, id.clone()).await.map(|list| Some((id, list))),
                 None => Ok(None),
             }
         }
     });
     let refresh = move || {
         messages.refetch();
-        folders.refetch();
+        mailboxes.refetch();
+        generation.update(|g| *g += 1);
     };
 
     spawn_local(async move {
@@ -210,10 +268,19 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
     });
     let keymap = Memo::new(move |_| settings.with(|s| keys::keymap(&s.as_ref().map(|s| s.keys.clone()).unwrap_or_default())));
     let key = move |action: Action| keymap.with(|m| keys::show(&keys::key_of(m, action)));
+    let conversations = move || settings.with(|s| s.as_ref().is_none_or(|s| s.reading.conversations));
+    let accounts = Memo::new(move |_| settings.with(|s| s.as_ref().map(|s| s.accounts.iter().map(|a| a.address.clone()).collect::<Vec<_>>()).unwrap_or_default()));
 
     Effect::new(move |_| {
-        if let Some(Ok(_)) = folders.get() {
+        if let Some(Ok(list)) = mailboxes.get() {
             updated.set(Some(clock()));
+            // Start in (or fall back to) the first account's Inbox.
+            if !place.with_untracked(|p| list.iter().any(|b| b.account == p.account))
+                && let Some(first) = list.first()
+            {
+                place.set(Place { account: first.account.clone(), folder: "Inbox".into() });
+                messages.refetch();
+            }
         }
     });
     spawn_local(async move {
@@ -230,11 +297,68 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
     api::on_mail_changed(refresh);
 
     let all = Memo::new(move |_| match messages.get() {
-        Some((f, Ok(list))) if f == folder.get() => list,
+        Some((p, Ok(list))) if p == place.get() => list,
         _ => Vec::new(),
     });
-    let visible = Memo::new(move |_| query.with(|q| all.with(|list| search::filter(list, q))));
-    let current = Memo::new(move |_| selected.get().and_then(|id| all.with(|l| l.iter().find(|m| m.id == id).cloned())));
+    let rows = Memo::new(move |_| {
+        let q = query.get();
+        if !q.trim().is_empty() {
+            // The index's answer once it's in; until then, the quick one from the list.
+            let list = match found.get() {
+                Some((asked, list)) if asked == q => list,
+                _ => all.with(|l| search::filter(l, &q)),
+            };
+            return list.into_iter().map(single).collect::<Vec<_>>();
+        }
+        all.with(|list| if conversations() { group(list) } else { list.iter().cloned().map(single).collect() })
+    });
+    // The open row; a message a search leaves out stays open too.
+    let current = Memo::new(move |_| {
+        let id = selected.get()?;
+        rows.with(|r| r.iter().find(|row| row.ids.contains(&id)).cloned())
+            .or_else(|| all.with(|l| l.iter().find(|m| m.id == id).cloned().map(single)))
+    });
+
+    Effect::new(move |_| {
+        let q = query.get();
+        let p = place.get();
+        generation.track();
+        if q.trim().is_empty() {
+            found.set(None);
+            return;
+        }
+        set_timeout(
+            move || {
+                if query.get_untracked() != q {
+                    return;
+                }
+                spawn_local(async move {
+                    if let Ok(list) = api::search(p.account, p.folder, q.clone()).await
+                        && query.get_untracked() == q
+                    {
+                        found.set(Some((q, list)));
+                    }
+                });
+            },
+            SEARCH_DELAY,
+        );
+    });
+    // A newly opened conversation starts with its newest, the opened and the unread messages open.
+    Effect::new(move |seen: Option<String>| {
+        let Some(Ok(Some((id, list)))) = talk.get() else { return seen.unwrap_or_default() };
+        if seen.as_deref() != Some(id.as_str()) {
+            let here = place.with_untracked(|p| p.folder.clone());
+            let newest = list.last().map(card_key);
+            let fresh = fresh.get_untracked();
+            expanded.set(
+                list.iter()
+                    .filter(|m| Some(card_key(m)) == newest || (m.folder == here && (m.id == id || fresh.contains(&m.id))))
+                    .map(card_key)
+                    .collect(),
+            );
+        }
+        id
+    });
 
     let show = move |text: String, action: Option<ToastAction>| {
         let serial = toasts.get_value() + 1;
@@ -249,35 +373,45 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
             TOAST_FOR,
         );
     };
+    let tell = Callback::new(move |(text, action): (String, Option<ToastAction>)| show(text, action));
+    let reader = Reader { place, dark, original_colors, settings, allowed, has_html, tell };
 
-    let change = move |id: String, add: &'static str, remove: &'static str| {
-        let f = folder.get_untracked();
+    let change = move |ids: Vec<String>, add: &'static str, remove: &'static str| {
+        let p = place.get_untracked();
         spawn_local(async move {
-            match api::set_flags(f, id, add, remove).await {
-                Ok(()) => refresh(),
-                Err(e) => show(e, None),
+            for id in ids {
+                if let Err(e) = api::set_flags(p.account.clone(), p.folder.clone(), id, add, remove).await {
+                    show(e, None);
+                    break;
+                }
             }
+            refresh();
         });
     };
+    let ids_where = move |row: &Row, test: fn(&Summary) -> bool| {
+        all.with_untracked(|l| l.iter().filter(|m| test(m) && row.ids.contains(&m.id)).map(|m| m.id.clone()).collect::<Vec<_>>())
+    };
     let dark_mail = move || settings.with_untracked(|s| s.as_ref().is_none_or(|s| s.look.dark_mail));
-    // Opening marks a message read, now, after a few seconds or never, per Settings.
-    let open = move |m: &Summary| {
-        if selected.get_untracked().as_deref() != Some(m.id.as_str()) {
+    // Opening marks a row read, now, after a few seconds or never, per Settings.
+    let open = move |row: &Row| {
+        if selected.get_untracked().as_deref() != Some(row.lead.id.as_str()) {
             original_colors.set(!dark_mail());
-            load_pictures.set(false);
+            has_html.set(false);
+            fresh.set(ids_where(row, |m| m.unread));
         }
-        selected.set(Some(m.id.clone()));
-        if !m.unread {
+        selected.set(Some(row.lead.id.clone()));
+        if !row.unread {
             return;
         }
+        let ids = ids_where(row, |m| m.unread);
         match settings.with_untracked(|s| s.as_ref().map_or(MarkRead::Open, |s| s.reading.mark_read)) {
-            MarkRead::Open => change(m.id.clone(), "S", ""),
+            MarkRead::Open => change(ids, "S", ""),
             MarkRead::Delay => {
-                let id = m.id.clone();
+                let lead = row.lead.id.clone();
                 set_timeout(
                     move || {
-                        if selected.get_untracked().as_deref() == Some(id.as_str()) {
-                            change(id, "S", "");
+                        if selected.get_untracked().as_deref() == Some(lead.as_str()) {
+                            change(ids, "S", "");
                         }
                     },
                     READ_DELAY,
@@ -287,49 +421,58 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
         }
     };
     let toggle_unread = move || {
-        if let Some(m) = current.get_untracked() {
-            if m.unread { change(m.id, "S", "") } else { change(m.id, "", "S") }
-        }
+        let Some(row) = current.get_untracked() else { return };
+        if row.unread { change(ids_where(&row, |m| m.unread), "S", "") } else { change(vec![row.lead.id], "", "S") }
     };
     let toggle_flag = move || {
-        if let Some(m) = current.get_untracked() {
-            if m.flagged { change(m.id, "", "F") } else { change(m.id, "F", "") }
+        let Some(row) = current.get_untracked() else { return };
+        if row.flagged { change(ids_where(&row, |m| m.flagged), "", "F") } else { change(vec![row.lead.id], "F", "") }
+    };
+    // Keeps row `i` in view when the keyboard moves to it.
+    let reveal = move |i: usize| {
+        let Some(el) = list_box.get_untracked() else { return };
+        let (top, height, at) = (i as i32 * ROW, el.client_height(), el.scroll_top());
+        if top < at {
+            el.set_scroll_top(top);
+        } else if top + ROW > at + height {
+            el.set_scroll_top(top + ROW - height);
         }
     };
     let step = move |by: isize| {
-        let list = visible.get_untracked();
+        let list = rows.get_untracked();
         if list.is_empty() {
             return;
         }
-        let at = selected.get_untracked().and_then(|id| list.iter().position(|m| m.id == id));
+        let at = selected.get_untracked().and_then(|id| list.iter().position(|r| r.ids.contains(&id)));
         let next = at.map_or(0, |i| (i as isize + by).clamp(0, list.len() as isize - 1) as usize);
         open(&list[next]);
-        reveal_row(&list[next].id);
+        reveal(next);
     };
 
-    // Moves the open message, opens the one after it, and offers Undo.
+    // Moves the open row, opens the one after it, and offers Undo.
     let move_current = move |to: String| {
-        let Some(m) = current.get_untracked() else { return };
-        let from = folder.get_untracked();
-        if to == from {
+        let Some(row) = current.get_untracked() else { return };
+        let from = place.get_untracked();
+        if to == from.folder {
             return;
         }
-        let list = visible.get_untracked();
+        let list = rows.get_untracked();
         let neighbour = list
             .iter()
-            .position(|x| x.id == m.id)
+            .position(|r| r.lead.id == row.lead.id)
             .and_then(|i| list.get(i + 1).or_else(|| i.checked_sub(1).and_then(|j| list.get(j))))
             .cloned();
-        let moved = Moved { id: m.id.clone(), from: from.clone(), to: to.clone() };
+        let moved = Moved { ids: row.ids.clone(), from: from.clone(), to: to.clone() };
         spawn_local(async move {
-            match api::move_message(from, m.id, to.clone()).await {
+            match api::move_messages(from.account, from.folder, row.ids, to.clone()).await {
                 Ok(()) => {
                     match &neighbour {
                         Some(n) => open(n),
                         None => selected.set(None),
                     }
+                    let text = moved_text(&to, moved.ids.len());
                     last_move.set(Some(moved.clone()));
-                    show(moved_text(&to), Some(ToastAction::Undo(moved)));
+                    show(text, Some(ToastAction::Undo(moved)));
                     refresh();
                 }
                 Err(e) => show(e, None),
@@ -341,10 +484,10 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
         last_move.set(None);
         toast.set(None);
         spawn_local(async move {
-            match api::move_message(m.to.clone(), m.id.clone(), m.from.clone()).await {
+            match api::move_messages(m.from.account.clone(), m.to.clone(), m.ids.clone(), m.from.folder.clone()).await {
                 Ok(()) => {
-                    if folder.get_untracked() == m.from {
-                        selected.set(Some(m.id));
+                    if place.get_untracked() == m.from {
+                        selected.set(m.ids.first().cloned());
                     }
                     show("Moved back".into(), None);
                     refresh();
@@ -353,15 +496,70 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
             }
         });
     };
-    let archive = move || move_current(if folder.get_untracked() == "Archive" { "Inbox" } else { "Archive" }.into());
+    let in_folder = move |name: &str| place.with_untracked(|p| p.folder == name);
+    let archive = move || move_current(if in_folder("Archive") { "Inbox" } else { "Archive" }.into());
     let trash = move || {
-        if folder.get_untracked() == "Trash" {
+        if in_folder("Trash") {
             show("It’s already in Trash. Empty Trash deletes it for good.".into(), None);
         } else {
             move_current("Trash".into());
         }
     };
-    let junk = move || move_current(if folder.get_untracked() == "Junk" { "Inbox" } else { "Junk" }.into());
+    let junk = move || move_current(if in_folder("Junk") { "Inbox" } else { "Junk" }.into());
+
+    let start = move |draft: Result<Draft, String>| match draft {
+        Ok(d) => compose.set(Some(d)),
+        Err(e) => show(e, None),
+    };
+    // In Drafts the open draft carries on; anywhere else a new message starts.
+    let write = move || {
+        if compose.with_untracked(Option::is_some) {
+            return;
+        }
+        let p = place.get_untracked();
+        match current.get_untracked().filter(|_| p.folder == "Drafts") {
+            Some(row) => spawn_local(async move { start(api::resume_draft(p.account, row.lead.id).await) }),
+            None => spawn_local(async move { start(api::new_draft(p.account).await) }),
+        }
+    };
+    // Answers the conversation's newest message, wherever it is (Sent too).
+    let answer = move |mode: &'static str| {
+        let Some(row) = current.get_untracked() else { return };
+        if compose.with_untracked(Option::is_some) || in_folder("Drafts") {
+            return;
+        }
+        let p = place.get_untracked();
+        let newest = match talk.get_untracked() {
+            Some(Ok(Some((_, list)))) if conversations() => list.last().cloned(),
+            _ => None,
+        };
+        let (folder, id) = newest.map_or((p.folder.clone(), row.lead.id.clone()), |m| (m.folder, m.id));
+        spawn_local(async move { start(api::answer(p.account, folder, id, mode).await) });
+    };
+    let compose_closed = Callback::new(move |said: Option<String>| {
+        compose.set(None);
+        if let Some(text) = said {
+            show(text, None);
+        }
+        refresh();
+    });
+    api::on_files_dropped(move |paths| {
+        if compose.with_untracked(Option::is_some) {
+            dropped.set(paths);
+            return;
+        }
+        let p = place.get_untracked();
+        spawn_local(async move {
+            match api::new_draft(p.account).await {
+                Ok(mut d) => {
+                    d.attachments = paths;
+                    compose.set(Some(d));
+                }
+                Err(e) => show(e, None),
+            }
+        });
+    });
+
     let run = move |action: Action| match action {
         Action::Next => step(1),
         Action::Previous => step(-1),
@@ -370,6 +568,10 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                 let _ = input.focus();
             }
         }
+        Action::Compose => write(),
+        Action::Reply => answer("reply"),
+        Action::ReplyAll => answer("all"),
+        Action::Forward => answer("forward"),
         Action::Unread => toggle_unread(),
         Action::Flag => toggle_flag(),
         Action::Archive => archive(),
@@ -391,7 +593,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
     };
 
     let keys_listener = window_event_listener(ev::keydown, move |ev| {
-        if ev.ctrl_key() || ev.alt_key() || ev.meta_key() || settings_open.get_untracked() {
+        if ev.ctrl_key() || ev.alt_key() || ev.meta_key() || settings_open.get_untracked() || compose.with_untracked(Option::is_some) {
             return;
         }
         if picker.get_untracked() || confirm_empty.get_untracked() {
@@ -413,7 +615,10 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
             return;
         }
         let key = ev.key();
-        let typing = ev.target().and_then(|t| t.dyn_into::<HtmlElement>().ok()).is_some_and(|el| el.tag_name() == "INPUT");
+        let typing = ev
+            .target()
+            .and_then(|t| t.dyn_into::<HtmlElement>().ok())
+            .is_some_and(|el| matches!(el.tag_name().as_str(), "INPUT" | "TEXTAREA" | "SELECT"));
         if typing {
             match key.as_str() {
                 "Escape" => {
@@ -434,10 +639,25 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
             run(action);
         }
     });
+    let measure = move || {
+        if let Some(el) = list_box.get_untracked() {
+            list_height.set(el.client_height());
+        }
+    };
+    Effect::new(move |_| {
+        if list_box.get().is_some() {
+            measure();
+        }
+    });
     let resize_listener = window_event_listener(ev::resize, move |_| {
         viewport.update(|v| *v += 1);
-        if let Some(frame) = document().query_selector(".gm-reader__frame").ok().flatten() {
-            fit(&frame.unchecked_into());
+        measure();
+        if let Ok(frames) = document().query_selector_all(".gm-reader__frame") {
+            for i in 0..frames.length() {
+                if let Some(frame) = frames.item(i) {
+                    fit(&frame.unchecked_into());
+                }
+            }
         }
     });
     on_cleanup(move || {
@@ -448,7 +668,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
 
     let subtitle = move || {
         if !query.with(|q| q.trim().is_empty()) {
-            return match visible.with(Vec::len) {
+            return match rows.with(Vec::len) {
                 1 => "1 result".to_string(),
                 n => format!("{n} results"),
             };
@@ -465,95 +685,56 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
         Some(MailStatus::Error { message }) => message,
         None => updated.get().map(|t| format!("Updated {t}")).unwrap_or_default(),
     };
-    let emptiable = move || folder.with(|f| f == "Trash" || f == "Junk") && !all.with(Vec::is_empty);
-
-    let open_attachment = move |index: usize| {
-        let (Some(id), f) = (selected.get_untracked(), folder.get_untracked()) else { return };
-        spawn_local(async move {
-            if let Err(e) = api::open_attachment(f, id, index).await {
-                show(e, None);
-            }
-        });
+    let emptiable = move || place.with(|p| p.folder == "Trash" || p.folder == "Junk") && !all.with(Vec::is_empty);
+    let pick = move |account: String, name: String| {
+        if place.with_untracked(|p| p.account == account && p.folder == name) {
+            return;
+        }
+        selected.set(None);
+        query.set(String::new());
+        place.set(Place { account, folder: name });
+        // The list doesn't always reload on its own when the place changes.
+        messages.refetch();
+        if let Some(el) = list_box.get_untracked() {
+            el.set_scroll_top(0);
+        }
     };
-    let save_attachment = move |index: usize| {
-        let (Some(id), f) = (selected.get_untracked(), folder.get_untracked()) else { return };
-        spawn_local(async move {
-            match api::save_attachment(f, id, index).await {
-                Ok(path) => {
-                    let name = path.rsplit('/').next().unwrap_or_default().to_string();
-                    show(format!("Saved {name} to Downloads"), Some(ToastAction::Reveal(path)));
-                }
-                Err(e) => show(e, None),
-            }
-        });
-    };
-    let open_link = move |url: String| {
-        spawn_local(async move {
-            if let Err(e) = api::open_link(url).await {
-                show(e, None);
-            }
-        });
-    };
+    // The visible slice of the list, with each row's place in the whole list.
+    let window = Memo::new(move |_| {
+        let (top, height, n) = (scroll.get(), list_height.get(), rows.with(Vec::len) as i32);
+        let first = (top / ROW - OVERSCAN).clamp(0, n);
+        let last = ((top + height) / ROW + 1 + OVERSCAN).clamp(first, n);
+        rows.with(|r| (first..last).map(|i| (i as usize, r[i as usize].clone())).collect::<Vec<_>>())
+    });
 
-    let reading = move |m: Full| {
-        let unread = move || current.with(|c| c.as_ref().is_some_and(|m| m.unread));
-        let flagged = move || current.with(|c| c.as_ref().is_some_and(|m| m.flagged));
-        let sender = if m.from_name.is_empty() { m.from_addr.clone() } else { m.from_name.clone() };
-        let sender_key = m.from_addr.to_lowercase();
-        let policy = move || settings.with(|s| s.as_ref().map_or(PicturePolicy::Ask, |s| s.pictures.policy));
-        let trusted = {
-            let key = sender_key.clone();
-            move || !key.is_empty() && settings.with(|s| s.as_ref().is_some_and(|s| s.pictures.trusted.contains(&key)))
-        };
-        let pictures = {
-            let trusted = trusted.clone();
-            move || match policy() {
-                PicturePolicy::Always => true,
-                PicturePolicy::Never => false,
-                PicturePolicy::Ask => trusted() || load_pictures.get(),
-            }
-        };
-        let remote = m.remote_images;
-        let address = (!m.from_name.is_empty() && !m.from_addr.is_empty()).then_some(m.from_addr);
-        let no_subject = m.subject.is_none();
-        let encrypted = m.attachments.iter().any(|a| a.name.ends_with(".asc"));
-        let has_html = m.html.is_some();
-        let in_folder = move |name: &str| folder.with(|f| f == name);
-
-        let body = match (m.html, m.text) {
-            (Some(html), _) => {
-                let pictures = pictures.clone();
-                view! {
-                    <iframe
-                        class="gm-reader__frame"
-                        sandbox="allow-same-origin"
-                        title="Message body"
-                        srcdoc=move || {
-                            let adapt = if dark.get() && !original_colors.get() { FRAME_DARK } else { "" };
-                            format!("{}{adapt}{html}", frame_head(pictures()))
-                        }
-                        on:load=move |ev| {
-                            if let Some(frame) = ev.target().and_then(|t| t.dyn_into::<HtmlIFrameElement>().ok()) {
-                                fit(&frame);
-                                catch_links(&frame, open_link);
-                            }
-                        }
-                    ></iframe>
-                }
-                .into_any()
-            }
-            (None, Some(text)) if !text.trim().is_empty() => {
-                view! { <div class="gm-reader__text">{linkify(&text, open_link)}</div> }.into_any()
-            }
-            _ if encrypted => view! {
-                <p class="gm-reader__none">"This message is encrypted with OpenPGP. glassmail can’t open encrypted mail yet."</p>
-            }
-            .into_any(),
-            _ => view! { <p class="gm-reader__none">"This message has no text"</p> }.into_any(),
-        };
-
+    let toolbar = move || {
+        let here = move |name: &str| place.with(|p| p.folder == name);
+        let unread = move || current.with(|c| c.as_ref().is_some_and(|r| r.unread));
+        let flagged = move || current.with(|c| c.as_ref().is_some_and(|r| r.flagged));
         view! {
             <div class="gm-actions gm-glass" role="toolbar" aria-label="Message actions">
+                <span class="gm-actions__start">{move || if here("Drafts") {
+                    view! {
+                        <button aria-label="Carry on writing" data-tip=move || format!("Carry on writing ({})", key(Action::Compose)) on:click=move |_| write()>
+                            {icon("square-pen")}
+                        </button>
+                    }
+                    .into_any()
+                } else {
+                    view! {
+                        <button aria-label="Reply" data-tip=move || format!("Reply ({})", key(Action::Reply)) on:click=move |_| answer("reply")>
+                            {icon("reply")}
+                        </button>
+                        <button aria-label="Reply to all" data-tip=move || format!("Reply to all ({})", key(Action::ReplyAll)) on:click=move |_| answer("all")>
+                            {icon("reply-all")}
+                        </button>
+                        <button aria-label="Forward" data-tip=move || format!("Forward ({})", key(Action::Forward)) on:click=move |_| answer("forward")>
+                            {icon("forward")}
+                        </button>
+                    }
+                    .into_any()
+                }}</span>
+                <span class="gm-actions__space"></span>
                 <button
                     aria-label=move || if unread() { "Mark as read" } else { "Mark as unread" }
                     data-tip=move || format!("{} ({})", if unread() { "Mark as read" } else { "Mark as unread" }, key(Action::Unread))
@@ -571,11 +752,11 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                 </button>
                 <span class="gm-actions__sep"></span>
                 <button
-                    aria-label=move || if in_folder("Archive") { "Move to Inbox" } else { "Archive" }
-                    data-tip=move || format!("{} ({})", if in_folder("Archive") { "Move to Inbox" } else { "Archive" }, key(Action::Archive))
+                    aria-label=move || if here("Archive") { "Move to Inbox" } else { "Archive" }
+                    data-tip=move || format!("{} ({})", if here("Archive") { "Move to Inbox" } else { "Archive" }, key(Action::Archive))
                     on:click=move |_| archive()
                 >
-                    {move || icon(if in_folder("Archive") { "inbox" } else { "archive" })}
+                    {move || icon(if here("Archive") { "inbox" } else { "archive" })}
                 </button>
                 <button aria-label="Move to Trash" data-tip=move || format!("Move to Trash ({})", key(Action::Delete)) on:click=move |_| trash()>
                     {icon("trash-2")}
@@ -584,13 +765,13 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                     {icon("folder-input")}
                 </button>
                 <button
-                    aria-label=move || if in_folder("Junk") { "Not junk" } else { "Junk" }
-                    data-tip=move || format!("{} ({})", if in_folder("Junk") { "Not junk" } else { "Junk" }, key(Action::Junk))
+                    aria-label=move || if here("Junk") { "Not junk" } else { "Junk" }
+                    data-tip=move || format!("{} ({})", if here("Junk") { "Not junk" } else { "Junk" }, key(Action::Junk))
                     on:click=move |_| junk()
                 >
-                    {move || icon(if in_folder("Junk") { "inbox" } else { "octagon-alert" })}
+                    {move || icon(if here("Junk") { "inbox" } else { "octagon-alert" })}
                 </button>
-                {move || (has_html && dark.get()).then(|| view! {
+                {move || (has_html.get() && dark.get()).then(|| view! {
                     <span class="gm-actions__sep"></span>
                     <button
                         aria-label=move || if original_colors.get() { "Match the dark look" } else { "Show original colours" }
@@ -601,81 +782,28 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                     </button>
                 })}
             </div>
-            <header class="gm-reader__head">
-                <h2 class="gm-reader__subject" class=("is-empty", no_subject)>
-                    {m.subject.unwrap_or_else(|| "No subject".into())}
-                </h2>
-                <p class="gm-reader__meta">
-                    <span class="gm-reader__from">{sender}</span>
-                    {address.map(|a| view! { <span>{a}</span> })}
-                    {(!m.to.is_empty()).then(|| view! { <span>"to "{m.to}</span> })}
-                    <time class="gm-reader__date">{m.date}</time>
-                </p>
-                {(!m.attachments.is_empty()).then(|| view! {
-                    <ul class="gm-attachments" aria-label="Attachments">
-                        {m.attachments
-                            .into_iter()
-                            .map(|a| {
-                                let index = a.index;
-                                let save_label = format!("Save {} to Downloads", a.name);
-                                view! {
-                                    <li>
-                                        <button class="gm-attachment" data-tip="Open" on:click=move |_| open_attachment(index)>
-                                            {icon("paperclip")}
-                                            <span>{a.name}</span>
-                                            <span class="gm-attachments__size">{size(a.size)}</span>
-                                        </button>
-                                        <button class="gm-attachment__save" aria-label=save_label data-tip="Save to Downloads" on:click=move |_| save_attachment(index)>
-                                            {icon("download")}
-                                        </button>
-                                    </li>
-                                }
-                            })
-                            .collect_view()}
-                    </ul>
-                })}
-            </header>
-            {move || (remote && policy() == PicturePolicy::Ask && !pictures()).then(|| {
-                let key = sender_key.clone();
-                view! {
-                    <div class="gm-pictures" role="status">
-                        {icon("image-off")}
-                        <p>"Pictures from the internet are blocked, so the sender can’t tell when you open this."</p>
-                        <button on:click=move |_| load_pictures.set(true)>"Load pictures"</button>
-                        {(!key.is_empty()).then(|| {
-                            let label = format!("Always for {key}");
-                            view! {
-                                <button on:click=move |_| {
-                                    let address = key.clone();
-                                    load_pictures.set(true);
-                                    spawn_local(async move {
-                                        match api::trust_sender(address.clone()).await {
-                                            Ok(()) => settings.update(|s| {
-                                                if let Some(s) = s.as_mut() {
-                                                    s.pictures.trusted.push(address);
-                                                }
-                                            }),
-                                            Err(e) => show(e, None),
-                                        }
-                                    });
-                                }>{label}</button>
-                            }
-                        })}
-                    </div>
-                }
-            })}
-            {body}
         }
     };
 
+    // The open row as cards: the whole conversation once it's loaded, else the one message.
+    let cards = move || {
+        let Some(row) = current.get() else { return Vec::new() };
+        match talk.get() {
+            Some(Ok(Some((id, list)))) if row.ids.contains(&id) && conversations() && list.len() > 1 => list,
+            Some(Ok(Some((id, list)))) if row.ids.contains(&id) => list.into_iter().filter(|m| m.id == id).collect(),
+            _ => vec![row.lead],
+        }
+    };
+    let single = Signal::derive(move || cards().len() <= 1);
+
     let empty_now = move || {
-        let f = folder.get_untracked();
+        let p = place.get_untracked();
         confirm_empty.set(false);
         spawn_local(async move {
-            match api::empty_folder(f.clone()).await {
+            match api::empty_folder(p.account, p.folder.clone()).await {
                 Ok(n) => {
                     selected.set(None);
-                    show(format!("Deleted {} from {f} for good", count(n, "message")), None);
+                    show(format!("Deleted {} from {} for good", count(n, "message"), p.folder), None);
                     refresh();
                 }
                 Err(e) => show(e, None),
@@ -686,34 +814,46 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
     view! {
         <div class="gm-window">
             <nav class="gm-sidebar gm-glass" aria-label="Folders">
-                {move || match folders.get() {
+                {move || (!accounts.with(Vec::is_empty)).then(|| view! {
+                    <button class="gm-folder gm-compose-button" data-tip=move || format!("New message ({})", key(Action::Compose)) on:click=move |_| write()>
+                        {icon("square-pen")}
+                        <span class="gm-folder__name">"New message"</span>
+                        <kbd>{move || key(Action::Compose)}</kbd>
+                    </button>
+                })}
+                {move || match mailboxes.get() {
                     None => ().into_any(),
                     Some(Err(e)) => view! { <p class="gm-sidebar__foot">{e}</p> }.into_any(),
-                    Some(Ok(list)) => list
-                        .into_iter()
-                        .map(|f| {
-                            let name = f.name.clone();
-                            let here = Memo::new(move |_| folder.with(|c| *c == name));
-                            let pick = {
-                                let name = f.name.clone();
-                                move |_| {
-                                    if folder.get_untracked() != name {
-                                        selected.set(None);
-                                        query.set(String::new());
-                                        folder.set(name.clone());
-                                    }
+                    Some(Ok(list)) => {
+                        let several = list.len() > 1;
+                        list.into_iter()
+                            .map(|b| {
+                                let account = b.account.clone();
+                                view! {
+                                    {several.then(|| view! { <p class="gm-sidebar__account">{b.account.clone()}</p> })}
+                                    {b.error.map(|e| view! { <p class="gm-sidebar__foot">{e}</p> })}
+                                    {b.folders
+                                        .into_iter()
+                                        .map(|f| {
+                                            let (account, name) = (account.clone(), f.name.clone());
+                                            let here = Memo::new({
+                                                let (account, name) = (account.clone(), name.clone());
+                                                move |_| place.with(|p| p.account == account && p.folder == name)
+                                            });
+                                            view! {
+                                                <button class="gm-folder" aria-current=move || here.get().then_some("page") on:click=move |_| pick(account.clone(), name.clone())>
+                                                    {icon(folder_icon(&f.name))}
+                                                    <span class="gm-folder__name">{f.name}</span>
+                                                    {(f.unread > 0).then(|| view! { <span class="gm-folder__count">{f.unread}</span> })}
+                                                </button>
+                                            }
+                                        })
+                                        .collect_view()}
                                 }
-                            };
-                            view! {
-                                <button class="gm-folder" aria-current=move || here.get().then_some("page") on:click=pick>
-                                    {icon(folder_icon(&f.name))}
-                                    <span class="gm-folder__name">{f.name}</span>
-                                    {(f.unread > 0).then(|| view! { <span class="gm-folder__count">{f.unread}</span> })}
-                                </button>
-                            }
-                        })
-                        .collect_view()
-                        .into_any(),
+                            })
+                            .collect_view()
+                            .into_any()
+                    }
                 }}
                 <div class="gm-sidebar__tools">
                     <button
@@ -740,10 +880,10 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                 <section class="gm-list-pane" aria-label="Messages">
                     <header class="gm-list-head">
                         <div class="gm-list-head__row">
-                            <h1 class="gm-list-title">{move || folder.get()}</h1>
+                            <h1 class="gm-list-title">{move || place.with(|p| p.folder.clone())}</h1>
                             {move || emptiable().then(|| view! {
                                 <button class="gm-btn gm-btn--small" on:click=move |_| confirm_empty.set(true)>
-                                    {move || format!("Empty {}", folder.get())}
+                                    {move || format!("Empty {}", place.with(|p| p.folder.clone()))}
                                 </button>
                             })}
                         </div>
@@ -754,18 +894,23 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                                 node_ref=search_box
                                 type="search"
                                 placeholder="Search"
-                                aria-label="Search this folder"
+                                aria-label="Search this folder; from:, has:attachment, after: and before: narrow it down"
+                                title="from:anna  to:  subject:  has:attachment  is:unread  is:flagged  after:2026-10  before:2026-10-15"
                                 prop:value=move || query.get()
                                 on:input=move |ev| query.set(event_target_value(&ev))
                             />
                             <kbd>{move || key(Action::Search)}</kbd>
                         </label>
                     </header>
-                    <div class="gm-list" role="listbox" aria-label="Messages">
+                    <div class="gm-list" node_ref=list_box role="listbox" aria-label="Messages" on:scroll=move |_| {
+                        if let Some(el) = list_box.get_untracked() {
+                            scroll.set(el.scroll_top());
+                        }
+                    }>
                         {move || match messages.get() {
                             None => view! { <p class="gm-empty">"Loading…"</p> }.into_any(),
                             Some((_, Err(e))) => view! { <p class="gm-empty">{e}</p> }.into_any(),
-                            Some(_) if visible.with(Vec::is_empty) => {
+                            Some(_) if rows.with(Vec::is_empty) => {
                                 let text = if query.with(|q| q.trim().is_empty()) {
                                     "This folder is empty".to_string()
                                 } else {
@@ -774,36 +919,66 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                                 view! { <p class="gm-empty">{text}</p> }.into_any()
                             }
                             Some(_) => view! {
-                                <For
-                                    each=move || visible.get()
-                                    key=|m| (m.id.clone(), m.unread, m.flagged)
-                                    children=move |m| row(m, selected, open)
-                                />
+                                <div class="gm-list__space" style:height=move || format!("{}px", rows.with(Vec::len) as i32 * ROW)>
+                                    <For
+                                        each=move || window.get()
+                                        key=|(i, r)| (*i, r.lead.id.clone(), r.unread, r.flagged, r.ids.len())
+                                        children=move |(i, r)| row(i, r, selected, open)
+                                    />
+                                </div>
                             }
                             .into_any(),
                         }}
                     </div>
                 </section>
 
-                <article class="gm-reader" aria-label="Message">
-                    {move || {
-                        let Some(id) = selected.get() else { return empty_reader(keymap).into_any() };
-                        match message.get() {
-                            Some(Ok(Some(full))) if full.id == id => reading(full).into_any(),
-                            Some(Err(e)) => view! { <p class="gm-empty">{e}</p> }.into_any(),
-                            _ => ().into_any(),
-                        }
-                    }}
-                </article>
+                <div class="gm-pane">
+                    <article class="gm-reader" aria-label="Message">
+                        {move || {
+                            if selected.get().is_none() {
+                                return empty_reader(keymap).into_any();
+                            }
+                            let Some(row) = current.get() else { return ().into_any() };
+                            let subject = row.lead.subject.clone();
+                            let no_subject = subject.is_none();
+                            view! {
+                                {toolbar()}
+                                <header class="gm-reader__head">
+                                    <h2 class="gm-reader__subject" class=("is-empty", no_subject)>
+                                        {subject.unwrap_or_else(|| "No subject".into())}
+                                    </h2>
+                                    {move || (!single.get()).then(|| view! {
+                                        <p class="gm-reader__count">{move || count(cards().len(), "message")}</p>
+                                    })}
+                                </header>
+                                <For
+                                    each=cards
+                                    key=card_key
+                                    children=move |m| card(reader, m, single, expanded)
+                                />
+                            }
+                            .into_any()
+                        }}
+                    </article>
+                    {move || compose.get().map(|d| view! {
+                        <Compose start=d accounts=accounts.get_untracked() dropped on_close=compose_closed />
+                    })}
+                </div>
             </main>
         </div>
 
         {move || picker.get().then(|| {
-            let names = folders.get().and_then(Result::ok).unwrap_or_default().into_iter().map(|f| f.name).collect();
-            folder_picker(names, folder.get_untracked(), picker, move_current)
+            let p = place.get_untracked();
+            let names = mailboxes
+                .get()
+                .and_then(Result::ok)
+                .and_then(|list| list.into_iter().find(|b| b.account == p.account))
+                .map(|b| b.folders.into_iter().map(|f| f.name).collect())
+                .unwrap_or_default();
+            folder_picker(names, p.folder, picker, move_current)
         })}
         {move || confirm_empty.get().then(|| {
-            let f = folder.get_untracked();
+            let f = place.with_untracked(|p| p.folder.clone());
             let n = all.with_untracked(Vec::len);
             view! {
                 <div class="gm-sheet-backdrop" on:click=move |_| confirm_empty.set(false)></div>
@@ -839,6 +1014,236 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
             </div>
         })}
         {move || tour.get().map(|at| tour::view(at, tour, viewport))}
+    }
+}
+
+fn single(m: Summary) -> Row {
+    Row { ids: vec![m.id.clone()], unread: m.unread, flagged: m.flagged, lead: m }
+}
+
+/// One row per conversation, in the order of each one's newest message.
+fn group(list: &[Summary]) -> Vec<Row> {
+    let mut rows: Vec<Row> = Vec::new();
+    let mut at: HashMap<&str, usize> = HashMap::new();
+    for m in list {
+        match at.get(m.thread.as_str()) {
+            Some(&i) => {
+                let row = &mut rows[i];
+                row.ids.push(m.id.clone());
+                row.unread |= m.unread;
+                row.flagged |= m.flagged;
+            }
+            None => {
+                at.insert(&m.thread, rows.len());
+                rows.push(single(m.clone()));
+            }
+        }
+    }
+    rows
+}
+
+fn card_key(m: &Summary) -> String {
+    format!("{}/{}", m.folder, m.id)
+}
+
+/// One message of the open conversation: its sender line, and when open its
+/// people, attachments and body.
+fn card(r: Reader, m: Summary, single: Signal<bool>, expanded: RwSignal<HashSet<String>>) -> impl IntoView {
+    let key = card_key(&m);
+    let is_open = Memo::new({
+        let key = key.clone();
+        move |_| single.get() || expanded.with(|e| e.contains(&key))
+    });
+    let toggle = move |_| {
+        if !single.get_untracked() {
+            let key = key.clone();
+            expanded.update(|e| {
+                if !e.remove(&key) {
+                    e.insert(key);
+                }
+            });
+        }
+    };
+    let account = r.place.with_untracked(|p| p.account.clone());
+    let full = LocalResource::new({
+        let (account, folder, id) = (account.clone(), m.folder.clone(), m.id.clone());
+        move || {
+            let (account, folder, id, open) = (account.clone(), folder.clone(), id.clone(), is_open.get());
+            async move { if open { Some(api::get_message(account, folder, id).await) } else { None } }
+        }
+    });
+    let elsewhere = r.place.with_untracked(|p| p.folder != m.folder).then(|| m.folder.clone());
+    let snippet = m.snippet.clone();
+    let folder = m.folder.clone();
+    view! {
+        <section class="gm-msg" class=("is-open", move || is_open.get())>
+            <button class="gm-msg__head" disabled=move || single.get() on:click=toggle>
+                <span class="gm-msg__from">{m.from}</span>
+                {elsewhere.map(|f| view! { <span class="gm-msg__folder">{f}</span> })}
+                {move || (!is_open.get()).then(|| view! { <span class="gm-msg__snippet">{snippet.clone()}</span> })}
+                <time class="gm-msg__date">{m.date}</time>
+            </button>
+            {move || match full.get() {
+                Some(Some(Ok(f))) if is_open.get() => message(r, f, account.clone(), folder.clone()).into_any(),
+                Some(Some(Err(e))) => view! { <p class="gm-reader__none">{e}</p> }.into_any(),
+                _ => ().into_any(),
+            }}
+        </section>
+    }
+}
+
+/// An open message: who it's between, its attachments, the pictures bar and the body.
+fn message(r: Reader, m: Full, account: String, folder: String) -> impl IntoView {
+    let id = m.id.clone();
+    let sender_key = m.from_addr.to_lowercase();
+    let policy = move || r.settings.with(|s| s.as_ref().map_or(PicturePolicy::Ask, |s| s.pictures.policy));
+    let trusted = {
+        let key = sender_key.clone();
+        move || !key.is_empty() && r.settings.with(|s| s.as_ref().is_some_and(|s| s.pictures.trusted.contains(&key)))
+    };
+    let once = {
+        let id = id.clone();
+        move || r.allowed.with(|a| a.contains(&id))
+    };
+    let pictures = {
+        let (trusted, once) = (trusted.clone(), once.clone());
+        move || match policy() {
+            PicturePolicy::Always => true,
+            PicturePolicy::Never => false,
+            PicturePolicy::Ask => trusted() || once(),
+        }
+    };
+    let remote = m.remote_images;
+    let address = (!m.from_name.is_empty() && !m.from_addr.is_empty()).then_some(m.from_addr.clone());
+    let encrypted = m.attachments.iter().any(|a| a.name.ends_with(".asc"));
+    let tell = move |text: String| r.tell.run((text, None));
+    let open_link = move |url: String| {
+        spawn_local(async move {
+            if let Err(e) = api::open_link(url).await {
+                tell(e);
+            }
+        });
+    };
+    let where_ = (account, folder, id.clone());
+    let open_attachment = {
+        let (a, f, id) = where_.clone();
+        move |index: usize| {
+            let (a, f, id) = (a.clone(), f.clone(), id.clone());
+            spawn_local(async move {
+                if let Err(e) = api::open_attachment(a, f, id, index).await {
+                    tell(e);
+                }
+            });
+        }
+    };
+    let save_attachment = {
+        let (a, f, id) = where_;
+        move |index: usize| {
+            let (a, f, id) = (a.clone(), f.clone(), id.clone());
+            spawn_local(async move {
+                match api::save_attachment(a, f, id, index).await {
+                    Ok(path) => {
+                        let name = path.rsplit('/').next().unwrap_or_default().to_string();
+                        r.tell.run((format!("Saved {name} to Downloads"), Some(ToastAction::Reveal(path))));
+                    }
+                    Err(e) => tell(e),
+                }
+            });
+        }
+    };
+
+    let body = match (m.html, m.text) {
+        (Some(html), _) => {
+            r.has_html.set(true);
+            let pictures = pictures.clone();
+            view! {
+                <iframe
+                    class="gm-reader__frame"
+                    sandbox="allow-same-origin"
+                    title="Message body"
+                    srcdoc=move || {
+                        let adapt = if r.dark.get() && !r.original_colors.get() { FRAME_DARK } else { "" };
+                        format!("{}{adapt}{html}", frame_head(pictures()))
+                    }
+                    on:load=move |ev| {
+                        if let Some(frame) = ev.target().and_then(|t| t.dyn_into::<HtmlIFrameElement>().ok()) {
+                            fit(&frame);
+                            catch_links(&frame, open_link);
+                        }
+                    }
+                ></iframe>
+            }
+            .into_any()
+        }
+        (None, Some(text)) if !text.trim().is_empty() => view! { <div class="gm-reader__text">{linkify(&text, open_link)}</div> }.into_any(),
+        _ if encrypted => view! {
+            <p class="gm-reader__none">"This message is encrypted with OpenPGP. glassmail can’t open encrypted mail yet."</p>
+        }
+        .into_any(),
+        _ => view! { <p class="gm-reader__none">"This message has no text"</p> }.into_any(),
+    };
+
+    view! {
+        <div class="gm-msg__meta">
+            {address.map(|a| view! { <span>{a}</span> })}
+            {(!m.to.is_empty()).then(|| view! { <span>"to "{m.to}</span> })}
+            {(!m.cc.is_empty()).then(|| view! { <span>"cc "{m.cc}</span> })}
+            <time class="gm-reader__date">{m.date}</time>
+        </div>
+        {(!m.attachments.is_empty()).then(|| view! {
+            <ul class="gm-attachments" aria-label="Attachments">
+                {m.attachments
+                    .into_iter()
+                    .map(|a| {
+                        let index = a.index;
+                        let save_label = format!("Save {} to Downloads", a.name);
+                        let (open_attachment, save_attachment) = (open_attachment.clone(), save_attachment.clone());
+                        view! {
+                            <li>
+                                <button class="gm-attachment" data-tip="Open" on:click=move |_| open_attachment(index)>
+                                    {icon("paperclip")}
+                                    <span>{a.name}</span>
+                                    <span class="gm-attachments__size">{size(a.size)}</span>
+                                </button>
+                                <button class="gm-attachment__save" aria-label=save_label data-tip="Save to Downloads" on:click=move |_| save_attachment(index)>
+                                    {icon("download")}
+                                </button>
+                            </li>
+                        }
+                    })
+                    .collect_view()}
+            </ul>
+        })}
+        {move || (remote && policy() == PicturePolicy::Ask && !pictures()).then(|| {
+            let key = sender_key.clone();
+            let id = id.clone();
+            view! {
+                <div class="gm-pictures" role="status">
+                    {icon("image-off")}
+                    <p>"Pictures from the internet are blocked, so the sender can’t tell when you open this."</p>
+                    <button on:click=move |_| r.allowed.update(|a| a.push(id.clone()))>"Load pictures"</button>
+                    {(!key.is_empty()).then(|| {
+                        let label = format!("Always for {key}");
+                        view! {
+                            <button on:click=move |_| {
+                                let address = key.clone();
+                                spawn_local(async move {
+                                    match api::trust_sender(address.clone()).await {
+                                        Ok(()) => r.settings.update(|s| {
+                                            if let Some(s) = s.as_mut() {
+                                                s.pictures.trusted.push(address);
+                                            }
+                                        }),
+                                        Err(e) => tell(e),
+                                    }
+                                });
+                            }>{label}</button>
+                        }
+                    })}
+                </div>
+            }
+        })}
+        {body}
     }
 }
 
@@ -915,23 +1320,31 @@ fn folder_picker(
     }
 }
 
-fn row(m: Summary, selected: RwSignal<Option<String>>, open: impl Fn(&Summary) + Copy + 'static) -> impl IntoView {
-    let id = m.id.clone();
-    let is_selected = move || selected.with(|s| s.as_deref() == Some(id.as_str())).to_string();
+fn row(i: usize, r: Row, selected: RwSignal<Option<String>>, open: impl Fn(&Row) + Copy + 'static) -> impl IntoView {
+    let ids = r.ids.clone();
+    let is_selected = move || selected.with(|s| s.as_ref().is_some_and(|id| ids.contains(id))).to_string();
+    let m = r.lead.clone();
     let no_subject = m.subject.is_none();
-    let summary = m.clone();
+    let n = r.ids.len();
+    let label = format!("{n} messages");
+    let (unread, flagged) = (r.unread, r.flagged);
     view! {
         <div
             class="gm-row"
-            class=("is-unread", m.unread)
+            class=("is-unread", unread)
             role="option"
             aria-selected=is_selected
             id=format!("row-{}", m.id)
-            on:click=move |_| open(&summary)
+            style:top=format!("{}px", i as i32 * ROW)
+            on:click=move |_| open(&r)
         >
-            <span class="gm-row__from">{m.from}</span>
+            <span class="gm-row__from">
+                <span class="gm-row__name">{m.from}</span>
+                {(n > 1).then(|| view! { <span class="gm-row__count" title=label>{n}</span> })}
+            </span>
             <span class="gm-row__date">
-                {m.flagged.then(|| view! { <span class="gm-row__flag" title="Flagged">{icon("flag")}</span> })}
+                {m.attachment.then(|| view! { <span class="gm-row__mark" title="Has attachments">{icon("paperclip")}</span> })}
+                {flagged.then(|| view! { <span class="gm-row__flag" title="Flagged">{icon("flag")}</span> })}
                 {m.date}
             </span>
             <span class="gm-row__subject" class=("is-empty", no_subject)>
@@ -949,18 +1362,20 @@ fn empty_reader(keymap: Memo<Vec<(Action, String)>>) -> impl IntoView {
             <p>"Pick a message to read it"</p>
             <p>
                 <kbd>{key(Action::Next)}</kbd>" and "<kbd>{key(Action::Previous)}</kbd>" move, "
-                <kbd>{key(Action::Archive)}</kbd>" archives, "<kbd>{key(Action::Delete)}</kbd>" moves to Trash, "
-                <kbd>{key(Action::Settings)}</kbd>" opens Settings."
+                <kbd>{key(Action::Compose)}</kbd>" writes, "<kbd>{key(Action::Reply)}</kbd>" replies, "
+                <kbd>{key(Action::Archive)}</kbd>" archives, "<kbd>{key(Action::Settings)}</kbd>" opens Settings."
             </p>
         </div>
     }
 }
 
-/// The toast after a move: "Archived", "Moved to Trash"…
-fn moved_text(to: &str) -> String {
-    match to {
-        "Archive" => "Archived".into(),
-        to => format!("Moved to {to}"),
+/// The toast after a move: "Archived", "Moved 3 messages to Trash"…
+fn moved_text(to: &str, n: usize) -> String {
+    match (to, n) {
+        ("Archive", 1) => "Archived".into(),
+        ("Archive", n) => format!("Archived {n} messages"),
+        (to, 1) => format!("Moved to {to}"),
+        (to, n) => format!("Moved {n} messages to {to}"),
     }
 }
 
@@ -1089,21 +1504,13 @@ fn prefers_dark() -> bool {
     window().match_media("(prefers-color-scheme: dark)").ok().flatten().is_some_and(|m| m.matches())
 }
 
-/// Grows the mail frame to its content, so the whole reading pane scrolls as
-/// one and the action bar floats over the message.
+/// Grows a mail frame to its content, so the whole reading pane scrolls as
+/// one under the action bar.
 fn fit(frame: &HtmlIFrameElement) {
     let Some(doc) = frame.content_document().and_then(|d| d.document_element()) else { return };
     let style = HtmlElement::style(frame);
     let _ = style.set_property("height", "1px");
     let _ = style.set_property("height", &format!("{}px", doc.scroll_height()));
-}
-
-fn reveal_row(id: &str) {
-    if let Some(row) = document().get_element_by_id(&format!("row-{id}")) {
-        let opts = ScrollIntoViewOptions::new();
-        opts.set_block(ScrollLogicalPosition::Nearest);
-        row.scroll_into_view_with_scroll_into_view_options(&opts);
-    }
 }
 
 fn clock() -> String {

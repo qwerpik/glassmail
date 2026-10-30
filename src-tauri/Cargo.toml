@@ -1,6 +1,6 @@
 [package]
 name = "glassmail"
-version = "0.4.0"
+version = "0.6.0"
 description = "A mail client under glass"
 authors = ["qwerpik"]
 edition = "2024"
@@ -31,5 +31,10 @@ toml = "0.8"
 native-tls = "0.2"
 tauri-plugin-notification = "2"
 secret-service = { version = "5.2.0", features = ["rt-tokio-crypto-rust"] }
-imap = "2.4"
+imap = { version = "3.0.0-alpha.15", default-features = false, features = ["native-tls"] }
+imap-proto = "0.16"
 notify = "8"
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "native-tls", "hostname"] }
+mime_guess = "2"
+tantivy = "0.27"
+tauri-plugin-dialog = "2"

@@ -3,7 +3,7 @@
 //! imports from ever storing the same message twice.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs,
     hash::{DefaultHasher, Hash, Hasher},
     io,
@@ -33,9 +33,10 @@ pub fn folder(root: &Path, name: &str) -> PathBuf {
     }
 }
 
-/// Stores a message. No flags: it lands in `new/` as just arrived. Flags
-/// (`S`, `RS`, …): it goes to `cur/` with them, as an imported message would.
-pub fn deliver(dir: &Path, raw: &[u8], flags: Option<&str>) -> io::Result<()> {
+/// Stores a message and returns its key. No flags: it lands in `new/` as just
+/// arrived. Flags (`S`, `RS`, …): it goes to `cur/` with them, as an imported
+/// message would.
+pub fn deliver(dir: &Path, raw: &[u8], flags: Option<&str>) -> io::Result<String> {
     ensure(dir)?;
     let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_default();
     let n = DELIVERED.fetch_add(1, Ordering::Relaxed);
@@ -46,7 +47,8 @@ pub fn deliver(dir: &Path, raw: &[u8], flags: Option<&str>) -> io::Result<()> {
         None => dir.join("new").join(&base),
         Some(f) => dir.join("cur").join(format!("{base}:2,{f}")),
     };
-    fs::rename(tmp, target)
+    fs::rename(tmp, target)?;
+    Ok(base)
 }
 
 /// What makes two copies the same message: its Message-ID, or for the rare
@@ -63,24 +65,33 @@ pub fn key(raw: &[u8]) -> String {
         })
 }
 
-/// Keys of every message already stored, in every folder.
-pub fn keys(root: &Path) -> HashSet<String> {
-    let mut dirs = vec![root.to_path_buf()];
-    if let Ok(entries) = fs::read_dir(root) {
-        for e in entries.flatten() {
-            let name = e.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') && !name.contains('#') && e.path().join("cur").is_dir() {
-                dirs.push(e.path());
+/// Keys of the messages already stored. Sent and Drafts keep their own sets:
+/// mail you send yourself arrives in Inbox with the same Message-ID as its
+/// copy in Sent, and both belong there.
+#[derive(Default)]
+pub struct Known {
+    mail: HashSet<String>,
+    own: HashMap<String, HashSet<String>>,
+}
+
+impl Known {
+    pub fn read(root: &Path) -> Known {
+        let mut known = Known::default();
+        for (folder, dir) in crate::maildir::folder_dirs(root) {
+            for e in crate::maildir::entries(&dir) {
+                if let Ok(raw) = fs::read(&e.path) {
+                    known.insert(&folder, key(&raw));
+                }
             }
         }
+        known
     }
-    dirs.iter()
-        .flat_map(|d| ["cur", "new"].map(|sub| d.join(sub)))
-        .filter_map(|d| fs::read_dir(d).ok())
-        .flatten()
-        .flatten()
-        .filter(|f| !f.file_name().to_string_lossy().starts_with('.'))
-        .filter_map(|f| fs::read(f.path()).ok())
-        .map(|raw| key(&raw))
-        .collect()
+
+    /// Adds a key for a message going to `folder`; false when it's already there.
+    pub fn insert(&mut self, folder: &str, key: String) -> bool {
+        match folder {
+            "Sent" | "Drafts" => self.own.entry(folder.to_string()).or_default().insert(key),
+            _ => self.mail.insert(key),
+        }
+    }
 }

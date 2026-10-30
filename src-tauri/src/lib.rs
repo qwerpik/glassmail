@@ -3,21 +3,25 @@ mod desktop;
 mod fetch;
 mod imap_fetch;
 mod import;
+mod index;
 mod maildir;
 mod pop3;
 mod secrets;
+mod send;
 mod store;
 mod watch;
 
 use std::{
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock, mpsc},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -61,12 +65,20 @@ struct SetupRequest {
     theme: config::Theme,
 }
 
+/// A file picked to attach: where it is, and what to show for it.
+#[derive(Serialize)]
+struct FileInfo {
+    path: String,
+    name: String,
+    size: u64,
+}
+
 #[tauri::command]
 async fn setup_state() -> Result<SetupState, String> {
     blocking(|| {
         let config = config::get();
         let configured = std::env::var_os("GLASSMAIL_MAILDIR").is_some()
-            || config.as_ref().is_ok_and(|c| c.account.is_some() || c.maildir.is_some());
+            || config.as_ref().is_ok_and(|c| !c.accounts.is_empty() || c.maildir.is_some());
         Ok(SetupState {
             configured,
             error: config.as_ref().err().cloned(),
@@ -77,34 +89,52 @@ async fn setup_state() -> Result<SetupState, String> {
     .await
 }
 
+/// Logs in to the incoming and the sending server, without fetching or sending.
 #[tauri::command]
 async fn test_account(
     account: config::Account,
     password: Option<String>,
     evolution: Option<String>,
 ) -> Result<String, String> {
-    blocking(move || fetch::test(&account, &password_for(password, evolution.as_deref(), &account.address)?)).await
+    blocking(move || {
+        let mut account = account;
+        if account.smtp.host.trim().is_empty() {
+            account.smtp = account.guess_smtp();
+        }
+        let password = password_for(password, evolution.as_deref(), &account.address)?;
+        let incoming = fetch::test(&account, &password)?;
+        match send::test(&account, &password) {
+            Ok(outgoing) => Ok(format!("{incoming} {outgoing}")),
+            Err(e) => Err(format!("{incoming} But sending doesn’t work yet: {e}")),
+        }
+    })
+    .await
 }
 
 #[tauri::command]
 async fn finish_setup(app: AppHandle, request: SetupRequest) -> Result<import::Imported, String> {
     blocking(move || {
-        if let Some(account) = &request.account {
+        let mut account = request.account.clone();
+        if let Some(account) = &mut account {
             let password = password_for(request.password.clone(), request.evolution.as_deref(), &account.address)?;
             secrets::store(&account.address, &password)?;
+            account.store = "mail".into();
         }
-        let imported = if request.account.is_some() { import::import(&request.import)? } else { Default::default() };
+        let imported = match &account {
+            Some(a) => import::import(a, &request.import)?,
+            None => Default::default(),
+        };
         if request.stop_evolution
             && let Some(source) = &request.evolution
         {
             import::disable_evolution(source)?;
         }
         config::update(|c| {
-            c.account = request.account.clone();
+            c.accounts = account.into_iter().collect();
             c.maildir = request.maildir.as_deref().map(str::trim).filter(|m| !m.is_empty()).map(expand_home);
             c.look.theme = request.theme;
         })?;
-        watch::watch(app, &maildir::root());
+        watch_all(app);
         wake();
         Ok(imported)
     })
@@ -116,26 +146,38 @@ async fn get_settings() -> Result<config::Config, String> {
     blocking(config::get).await
 }
 
-/// Saves the settings window. A new password (or a new address, which needs
-/// one) goes to the keyring; the rest to config.toml.
+/// Saves the settings window. New passwords go to the keyring, the rest to
+/// config.toml. A new account needs a password (unless the keyring has one)
+/// and gets its own mail folder.
 #[tauri::command]
-async fn save_settings(app: AppHandle, settings: config::Config, password: Option<String>) -> Result<(), String> {
+async fn save_settings(app: AppHandle, settings: config::Config, passwords: HashMap<String, String>) -> Result<(), String> {
     blocking(move || {
         let before = config::get()?;
-        let password = password.filter(|p| !p.is_empty());
-        if let Some(account) = &settings.account {
-            let moved = before.account.as_ref().is_none_or(|a| a.address != account.address);
-            match (&password, moved) {
-                (Some(p), _) => secrets::store(&account.address, p)?,
-                (None, true) => return Err(format!("Enter the password for {}", account.address)),
-                (None, false) => {}
+        let mut settings = settings;
+        let mut stores: Vec<String> = Vec::new();
+        for account in &mut settings.accounts {
+            account.address = account.address.trim().to_string();
+            if account.address.is_empty() {
+                return Err("Every account needs an email address".into());
             }
+            match passwords.get(&account.address).filter(|p| !p.is_empty()) {
+                Some(p) => secrets::store(&account.address, p)?,
+                None if before.account(&account.address).is_none() && secrets::password(&account.address).is_err() => {
+                    return Err(format!("Enter the password for {}", account.address));
+                }
+                None => {}
+            }
+            // Keep each account's own store; one new here, or that clashes, gets its own.
+            let earlier = before.account(&account.address).map(|a| a.store.clone());
+            account.store = earlier.unwrap_or_else(|| config::new_store(&account.address));
+            if stores.contains(&account.store) {
+                account.store = config::new_store(&account.address);
+            }
+            stores.push(account.store.clone());
+            store::ensure(&config::mail_dir(account)).map_err(|e| e.to_string())?;
         }
-        let new_root = settings.maildir != before.maildir || settings.account.is_some() != before.account.is_some();
         config::update(|c| *c = settings)?;
-        if new_root {
-            watch::watch(app, &maildir::root());
-        }
+        watch_all(app);
         wake();
         Ok(())
     })
@@ -156,13 +198,13 @@ async fn trust_sender(address: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn move_message(folder: String, id: String, to: String) -> Result<(), String> {
-    blocking(move || maildir::move_to(&folder, &id, &to)).await
+async fn move_messages(account: String, folder: String, ids: Vec<String>, to: String) -> Result<(), String> {
+    blocking(move || maildir::move_to(&account, &folder, &ids, &to)).await
 }
 
 #[tauri::command]
-async fn empty_folder(folder: String) -> Result<usize, String> {
-    blocking(move || maildir::empty(&folder)).await
+async fn empty_folder(account: String, folder: String) -> Result<usize, String> {
+    blocking(move || maildir::empty(&account, &folder)).await
 }
 
 /// Opens a link from a message in the browser (or mail app for mailto:).
@@ -177,9 +219,9 @@ fn open_link(app: AppHandle, url: String) -> Result<(), String> {
 
 /// Opens an attachment with its usual app, from a private copy in the cache.
 #[tauri::command]
-async fn open_attachment(app: AppHandle, folder: String, id: String, index: usize) -> Result<(), String> {
+async fn open_attachment(app: AppHandle, account: String, folder: String, id: String, index: usize) -> Result<(), String> {
     let path = blocking(move || {
-        let (name, bytes) = maildir::attachment(&folder, &id, index)?;
+        let (name, bytes) = maildir::attachment(&account, &folder, &id, index)?;
         let name = safe_name(&name);
         let ext = Path::new(&name).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
         if PROGRAMS.contains(&ext.as_str()) {
@@ -198,9 +240,9 @@ async fn open_attachment(app: AppHandle, folder: String, id: String, index: usiz
 
 /// Saves an attachment to Downloads (never over an existing file); returns its path.
 #[tauri::command]
-async fn save_attachment(folder: String, id: String, index: usize) -> Result<String, String> {
+async fn save_attachment(account: String, folder: String, id: String, index: usize) -> Result<String, String> {
     blocking(move || {
-        let (name, bytes) = maildir::attachment(&folder, &id, index)?;
+        let (name, bytes) = maildir::attachment(&account, &folder, &id, index)?;
         let dir = dirs::download_dir().or_else(dirs::home_dir).ok_or("No Downloads folder")?;
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let path = free_path(&dir, &safe_name(&name));
@@ -249,23 +291,100 @@ fn mail_status() -> Option<MailStatus> {
 }
 
 #[tauri::command]
-async fn list_folders() -> Result<Vec<maildir::Folder>, String> {
-    blocking(maildir::folders).await
+async fn list_folders() -> Result<Vec<maildir::Mailbox>, String> {
+    blocking(|| Ok(maildir::mailboxes())).await
 }
 
 #[tauri::command]
-async fn list_messages(folder: String) -> Result<Vec<maildir::Summary>, String> {
-    blocking(move || maildir::list(&folder)).await
+async fn list_messages(account: String, folder: String) -> Result<Vec<maildir::Summary>, String> {
+    blocking(move || maildir::list(&account, &folder)).await
 }
 
 #[tauri::command]
-async fn get_message(folder: String, id: String) -> Result<maildir::Full, String> {
-    blocking(move || maildir::get(&folder, &id)).await
+async fn search(account: String, folder: String, query: String) -> Result<Vec<maildir::Summary>, String> {
+    blocking(move || {
+        let keys = index::search(&account, &folder, &query)?;
+        maildir::summaries(&account, &folder, &keys)
+    })
+    .await
 }
 
 #[tauri::command]
-async fn set_flags(folder: String, id: String, add: String, remove: String) -> Result<(), String> {
-    blocking(move || maildir::set_flags(&folder, &id, &add, &remove)).await
+async fn conversation(account: String, folder: String, id: String) -> Result<Vec<maildir::Summary>, String> {
+    blocking(move || maildir::conversation(&account, &folder, &id)).await
+}
+
+#[tauri::command]
+async fn get_message(account: String, folder: String, id: String) -> Result<maildir::Full, String> {
+    blocking(move || maildir::get(&account, &folder, &id)).await
+}
+
+/// Seen (`S`) and flagged (`F`); replied and forwarded are set by sending.
+#[tauri::command]
+async fn set_flags(account: String, folder: String, id: String, add: String, remove: String) -> Result<(), String> {
+    if !add.chars().chain(remove.chars()).all(|c| "FS".contains(c)) {
+        return Err("Unsupported flag".into());
+    }
+    blocking(move || maildir::set_flags(&account, &folder, &id, &add, &remove)).await
+}
+
+#[tauri::command]
+async fn new_draft(account: String) -> Result<send::Draft, String> {
+    blocking(move || send::new(&account)).await
+}
+
+/// `mode`: `reply`, `all` or `forward`.
+#[tauri::command]
+async fn answer(account: String, folder: String, id: String, mode: String) -> Result<send::Draft, String> {
+    blocking(move || send::answer(&account, &folder, &id, send::Mode::parse(&mode)?)).await
+}
+
+#[tauri::command]
+async fn resume_draft(account: String, id: String) -> Result<send::Draft, String> {
+    blocking(move || send::resume(&account, &id)).await
+}
+
+#[tauri::command]
+async fn save_draft(draft: send::Draft) -> Result<String, String> {
+    blocking(move || send::save(&draft)).await
+}
+
+#[tauri::command]
+async fn discard_draft(account: String, id: String) -> Result<(), String> {
+    blocking(move || send::discard(&account, &id)).await
+}
+
+#[tauri::command]
+async fn send_draft(draft: send::Draft) -> Result<(), String> {
+    blocking(move || send::send(&draft)).await
+}
+
+/// The system file picker, for attachments.
+#[tauri::command]
+async fn pick_files(app: AppHandle) -> Result<Vec<FileInfo>, String> {
+    blocking(move || {
+        let picked = app.dialog().file().set_title("Attach files").blocking_pick_files().unwrap_or_default();
+        let paths: Vec<String> = picked.into_iter().filter_map(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned()).collect();
+        Ok(describe_files(&paths))
+    })
+    .await
+}
+
+/// Names and sizes of files to attach (dropped on the window or from a draft).
+#[tauri::command]
+fn file_info(paths: Vec<String>) -> Vec<FileInfo> {
+    describe_files(&paths)
+}
+
+fn describe_files(paths: &[String]) -> Vec<FileInfo> {
+    paths
+        .iter()
+        .filter_map(|p| {
+            let meta = fs::metadata(p).ok().filter(|m| m.is_file())?;
+            let name = Path::new(p).file_name()?.to_string_lossy().into_owned();
+            Some(FileInfo { path: p.clone(), name, size: meta.len() })
+        })
+        .collect()
 }
 
 #[tauri::command]
@@ -291,31 +410,48 @@ fn expand_home(path: &str) -> PathBuf {
     }
 }
 
+fn watch_all(app: AppHandle) {
+    let roots: Vec<PathBuf> = maildir::sources().into_iter().map(|s| s.root).filter(|r| r.is_dir()).collect();
+    watch::watch(app, &roots);
+}
+
 fn wake() {
     if let Some(Ok(tx)) = WAKE.get().map(|m| m.lock()) {
         let _ = tx.send(());
     }
 }
 
-/// Checks the account now and every `check_minutes`, or sooner when woken.
+/// Checks every account when it's due (its `check_minutes`), and all of them
+/// at once when woken.
 fn checker(app: AppHandle, wake: mpsc::Receiver<()>) {
+    let mut last: HashMap<String, Instant> = HashMap::new();
+    let mut forced = true;
     loop {
-        let account = config::get().ok().and_then(|c| c.account);
-        if let Some(account) = &account
-            && std::env::var_os("GLASSMAIL_MAILDIR").is_none()
-        {
+        let accounts = config::get().map(|c| c.accounts).unwrap_or_default();
+        let due: Vec<&config::Account> = accounts
+            .iter()
+            .filter(|a| forced || last.get(&a.address).is_none_or(|t| t.elapsed() >= Duration::from_secs(u64::from(a.check_minutes.max(1)) * 60)))
+            .collect();
+        if !due.is_empty() && std::env::var_os("GLASSMAIL_MAILDIR").is_none() {
             publish(&app, MailStatus::Checking);
-            let status = match secrets::password(&account.address).and_then(|p| fetch::check(account, &p)) {
-                Ok(report) => {
-                    notify(&app, &report.new);
-                    MailStatus::Done { at: chrono::Local::now().format("%H:%M").to_string(), new: report.new.len() }
+            let (mut new, mut errors) = (Vec::new(), Vec::new());
+            for account in due {
+                last.insert(account.address.clone(), Instant::now());
+                match secrets::password(&account.address).and_then(|p| fetch::check(account, &p)) {
+                    Ok(report) => new.extend(report.new),
+                    Err(e) if accounts.len() > 1 => errors.push(format!("{}: {e}", account.address)),
+                    Err(e) => errors.push(e),
                 }
-                Err(message) => MailStatus::Error { message },
-            };
-            publish(&app, status);
+            }
+            notify(&app, &new);
+            let at = chrono::Local::now().format("%H:%M").to_string();
+            publish(&app, match errors.into_iter().next() {
+                Some(message) => MailStatus::Error { message },
+                None => MailStatus::Done { at, new: new.len() },
+            });
         }
-        let minutes = account.map_or(60, |a| a.check_minutes.max(1));
-        let _ = wake.recv_timeout(Duration::from_secs(u64::from(minutes) * 60));
+        // A minute is the finest `check_minutes`; waking checks everything now.
+        forced = wake.recv_timeout(Duration::from_secs(60)).is_ok();
     }
 }
 
@@ -345,15 +481,14 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let (tx, rx) = mpsc::channel();
             let _ = WAKE.set(Mutex::new(tx));
             let handle = app.handle().clone();
             std::thread::spawn(move || checker(handle, rx));
-            let root = maildir::root();
-            if root.is_dir() {
-                watch::watch(app.handle().clone(), &root);
-            }
+            watch_all(app.handle().clone());
+            std::thread::spawn(index::warm);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -363,7 +498,7 @@ pub fn run() {
             get_settings,
             save_settings,
             trust_sender,
-            move_message,
+            move_messages,
             empty_folder,
             open_link,
             open_attachment,
@@ -373,8 +508,18 @@ pub fn run() {
             mail_status,
             list_folders,
             list_messages,
+            search,
+            conversation,
             get_message,
             set_flags,
+            new_draft,
+            answer,
+            resume_draft,
+            save_draft,
+            discard_draft,
+            send_draft,
+            pick_files,
+            file_info,
             desktop
         ])
         .run(tauri::generate_context!())

@@ -13,9 +13,12 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Config {
-    /// The account glassmail fetches mail for.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub account: Option<Account>,
+    /// The accounts glassmail fetches mail for, in sidebar order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accounts: Vec<Account>,
+    /// Before v0.6 there was one account here; it moves into `accounts` on load.
+    #[serde(default, skip_serializing)]
+    account: Option<Account>,
     /// Read this Maildir as it is instead of fetching mail.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub maildir: Option<PathBuf>,
@@ -25,6 +28,8 @@ pub struct Config {
     pub reading: Reading,
     #[serde(default)]
     pub pictures: Pictures,
+    #[serde(default)]
+    pub writing: Writing,
     /// Action name to key, only where it differs from the default.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub keys: BTreeMap<String, String>,
@@ -47,6 +52,48 @@ pub struct Account {
     pub keep_days: u32,
     #[serde(default = "default_check_minutes")]
     pub check_minutes: u32,
+    /// Its own Maildir, a folder in the data folder (`mail` for the first account).
+    #[serde(default = "default_store")]
+    pub store: String,
+    /// The server that sends its mail; an empty host is filled in on load.
+    #[serde(default)]
+    pub smtp: Smtp,
+}
+
+/// Sending uses the account's user name and password.
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Smtp {
+    #[serde(default)]
+    pub host: String,
+    #[serde(default = "default_smtp_port")]
+    pub port: u16,
+    #[serde(default = "default_smtp_security")]
+    pub security: Security,
+}
+
+impl Default for Smtp {
+    fn default() -> Self {
+        Smtp { host: String::new(), port: default_smtp_port(), security: default_smtp_security() }
+    }
+}
+
+impl Account {
+    /// The usual sending server for an incoming one: `pop.x`/`imap.x` → `smtp.x`,
+    /// anything else (`mail.x`) as it is, on port 465 with TLS.
+    pub fn guess_smtp(&self) -> Smtp {
+        let host = ["pop3.", "pop.", "imap."]
+            .iter()
+            .find_map(|p| self.host.strip_prefix(p))
+            .map_or_else(|| self.host.clone(), |rest| format!("smtp.{rest}"));
+        Smtp { host, ..Smtp::default() }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct Writing {
+    /// Put under new messages and replies, after the usual `-- ` line.
+    #[serde(default)]
+    pub signature: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug, Default)]
@@ -62,9 +109,9 @@ pub enum Protocol {
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
 #[serde(rename_all = "lowercase")]
 pub enum Security {
-    /// TLS from the first byte (POP3S, usually port 995).
+    /// TLS from the first byte (POP3 995, IMAP 993, SMTP 465).
     Tls,
-    /// Plain connection upgraded with STLS (usually port 110).
+    /// A plain connection upgraded with STARTTLS (POP3 110, IMAP 143, SMTP 587).
     Starttls,
 }
 
@@ -83,10 +130,19 @@ impl Default for Look {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Default)]
+#[derive(Serialize, Deserialize, Clone)]
 pub struct Reading {
     #[serde(default)]
     pub mark_read: MarkRead,
+    /// One row per conversation, with its messages together in the reading pane.
+    #[serde(default = "yes")]
+    pub conversations: bool,
+}
+
+impl Default for Reading {
+    fn default() -> Self {
+        Reading { mark_read: MarkRead::default(), conversations: true }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Default)]
@@ -142,6 +198,18 @@ fn default_check_minutes() -> u32 {
     5
 }
 
+fn default_store() -> String {
+    "mail".into()
+}
+
+fn default_smtp_port() -> u16 {
+    465
+}
+
+fn default_smtp_security() -> Security {
+    Security::Tls
+}
+
 pub fn config_dir() -> PathBuf {
     std::env::var_os("GLASSMAIL_CONFIG_DIR")
         .map(PathBuf::from)
@@ -154,9 +222,15 @@ pub fn data_dir() -> PathBuf {
         .unwrap_or_else(|| dirs::data_dir().unwrap_or_default().join("glassmail"))
 }
 
-/// Where fetched and imported mail lives.
-pub fn mail_dir() -> PathBuf {
-    data_dir().join("mail")
+/// Where an account's fetched and imported mail lives.
+pub fn mail_dir(account: &Account) -> PathBuf {
+    data_dir().join(&account.store)
+}
+
+/// A store folder for an account added later: `mail-you@example.com`.
+pub fn new_store(address: &str) -> String {
+    let safe: String = address.chars().map(|c| if c.is_alphanumeric() || "@.-_".contains(c) { c } else { '_' }).collect();
+    format!("mail-{safe}")
 }
 
 fn file() -> PathBuf {
@@ -167,9 +241,32 @@ fn file() -> PathBuf {
 static CURRENT: LazyLock<RwLock<Result<Config, String>>> = LazyLock::new(|| RwLock::new(load()));
 
 fn load() -> Result<Config, String> {
-    match fs::read_to_string(file()) {
-        Ok(text) => toml::from_str(&text).map_err(|e| format!("{} can't be read: {e}", file().display())),
-        Err(_) => Ok(Config::default()),
+    let mut config: Config = match fs::read_to_string(file()) {
+        Ok(text) => toml::from_str(&text).map_err(|e| format!("{} can't be read: {e}", file().display()))?,
+        Err(_) => Config::default(),
+    };
+    config.tidy();
+    Ok(config)
+}
+
+impl Config {
+    /// Moves a pre-v0.6 `[account]` into `accounts` and fills in sending
+    /// servers nobody set, so the rest of glassmail sees one shape.
+    fn tidy(&mut self) {
+        if let Some(old) = self.account.take()
+            && !self.accounts.iter().any(|a| a.address == old.address)
+        {
+            self.accounts.insert(0, old);
+        }
+        for a in &mut self.accounts {
+            if a.smtp.host.trim().is_empty() {
+                a.smtp = a.guess_smtp();
+            }
+        }
+    }
+
+    pub fn account(&self, address: &str) -> Option<&Account> {
+        self.accounts.iter().find(|a| a.address == address)
     }
 }
 
@@ -182,6 +279,7 @@ pub fn update(change: impl FnOnce(&mut Config)) -> Result<(), String> {
     let mut current = CURRENT.write().map_err(|e| e.to_string())?;
     let mut config = current.clone()?;
     change(&mut config);
+    config.tidy();
     let text = toml::to_string_pretty(&config).map_err(|e| e.to_string())?;
     fs::create_dir_all(config_dir()).map_err(|e| e.to_string())?;
     let tmp = config_dir().join(".config.toml.tmp");

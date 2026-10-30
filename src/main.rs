@@ -1,5 +1,6 @@
 mod api;
 mod app;
+mod compose;
 mod icons;
 mod keys;
 mod onboarding;

@@ -60,10 +60,10 @@ fn test_pop(account: &Account, password: &str) -> Result<String, String> {
 }
 
 fn check_pop(account: &Account, password: &str) -> Result<Report, String> {
-    let root = config::mail_dir();
+    let root = config::mail_dir(account);
     store::ensure(&root).map_err(|e| e.to_string())?;
     let mut state = load(account);
-    let mut known = store::keys(&root);
+    let mut known = store::Known::read(&root);
     let mut pop = Pop3::connect(&account.host, account.port, account.security)?;
     pop.login(&account.username, password)?;
     let list = pop.uidl()?;
@@ -76,7 +76,7 @@ fn check_pop(account: &Account, password: &str) -> Result<Report, String> {
                 continue;
             }
             let raw = pop.retr(*n)?;
-            if known.insert(store::key(&raw)) {
+            if known.insert("Inbox", store::key(&raw)) {
                 store::deliver(&root, &raw, None).map_err(|e| e.to_string())?;
                 report.new.push(describe(&raw));
             }

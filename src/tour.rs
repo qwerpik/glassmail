@@ -43,6 +43,20 @@ const STOPS: &[Stop] = &[
             T(" flags it. Pictures from the internet stay blocked until you allow them, so senders can’t see when you open their mail."),
         ],
     },
+    Stop {
+        target: Some(".gm-compose-button"),
+        title: "Writing",
+        body: &[
+            K("c"),
+            T(" writes a new message, "),
+            K("r"),
+            T(" replies, "),
+            K("a"),
+            T(" replies to all and "),
+            K("f"),
+            T(" forwards. What you write is kept in Drafts as you type, and Ctrl+Enter sends it. Drop files on the window to attach them."),
+        ],
+    },
     Stop { target: None, title: "That’s the tour", body: &[T("Press "), K("?"), T(" any time to see it again.")] },
 ];
 

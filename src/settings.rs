@@ -1,23 +1,33 @@
-//! The Settings sheet: account, look, reading, pictures and keyboard
-//! shortcuts. Changes are a draft until Save; the look previews live.
+//! The Settings sheet: accounts, look, reading, writing, pictures and
+//! keyboard shortcuts. Changes are a draft until Save; the look previews live.
+
+use std::collections::HashMap;
 
 use leptos::{ev, prelude::*, task::spawn_local};
 use wasm_bindgen::JsCast;
 
-use crate::api::{self, MarkRead, PicturePolicy, Protocol, Security, Settings, Theme};
+use crate::api::{self, Account, MarkRead, PicturePolicy, Protocol, Security, Settings, Smtp, Theme};
 use crate::keys::{self, Action};
+use crate::onboarding::{default_port, guess_host};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
     Account,
     Look,
     Reading,
+    Writing,
     Pictures,
     Keys,
 }
 
-const TABS: &[(Tab, &str)] =
-    &[(Tab::Account, "Account"), (Tab::Look, "Look"), (Tab::Reading, "Reading"), (Tab::Pictures, "Pictures"), (Tab::Keys, "Keys")];
+const TABS: &[(Tab, &str)] = &[
+    (Tab::Account, "Accounts"),
+    (Tab::Look, "Look"),
+    (Tab::Reading, "Reading"),
+    (Tab::Writing, "Writing"),
+    (Tab::Pictures, "Pictures"),
+    (Tab::Keys, "Keys"),
+];
 
 #[component]
 pub fn SettingsSheet(
@@ -28,7 +38,10 @@ pub fn SettingsSheet(
 ) -> impl IntoView {
     let Some(start) = saved.get_untracked() else { return ().into_any() };
     let draft = RwSignal::new(start);
-    let password = RwSignal::new(String::new());
+    // Passwords typed, by account address.
+    let passwords = RwSignal::new(HashMap::<String, String>::new());
+    // The account the Accounts tab shows.
+    let which = RwSignal::new(0usize);
     let tab = RwSignal::new(Tab::Account);
     let probe = RwSignal::new(None::<Result<String, String>>);
     let error = RwSignal::new(None::<String>);
@@ -45,11 +58,12 @@ pub fn SettingsSheet(
         saving.set(true);
         error.set(None);
         let settings = draft.get_untracked();
-        let typed = Some(password.get_untracked()).filter(|p| !p.is_empty());
+        let typed = passwords.get_untracked();
         spawn_local(async move {
-            match api::save_settings(settings.clone(), typed).await {
+            match api::save_settings(settings, typed).await {
                 Ok(()) => {
-                    saved.set(Some(settings));
+                    // The backend fills in new accounts' mail folders.
+                    saved.set(api::get_settings().await.ok());
                     open.set(false);
                 }
                 Err(e) => error.set(Some(e)),
@@ -77,7 +91,7 @@ pub fn SettingsSheet(
         let in_field = e
             .target()
             .and_then(|t| t.dyn_into::<web_sys::HtmlElement>().ok())
-            .is_some_and(|el| matches!(el.tag_name().as_str(), "INPUT" | "SELECT"));
+            .is_some_and(|el| matches!(el.tag_name().as_str(), "INPUT" | "SELECT" | "TEXTAREA"));
         let at = TABS.iter().position(|(t, _)| *t == tab.get_untracked()).unwrap_or(0);
         match e.key().as_str() {
             "Escape" => cancel(),
@@ -92,7 +106,13 @@ pub fn SettingsSheet(
     on_cleanup(move || keys.remove());
 
     let account = move || {
-        let Some(_) = draft.with(|d| d.account.clone()) else {
+        let count = draft.with(|d| d.accounts.len());
+        let add = move |_| {
+            draft.update(|d| d.accounts.push(blank()));
+            which.set(count);
+            probe.set(None);
+        };
+        if count == 0 {
             let path = draft.with(|d| d.maildir.clone()).unwrap_or_default();
             return view! {
                 <p>"glassmail reads this Maildir and doesn’t fetch mail itself:"</p>
@@ -100,36 +120,99 @@ pub fn SettingsSheet(
                     <span>"Maildir folder"</span>
                     <input prop:value=path on:input=move |ev| draft.update(|d| d.maildir = Some(event_target_value(&ev))) />
                 </label>
+                <button class="gm-link" on:click=add>"Add an account to fetch and send mail"</button>
             }
             .into_any();
-        };
-        let field = move |f: fn(&api::Account) -> String| move || draft.with(|d| d.account.as_ref().map(f).unwrap_or_default());
-        let set = move |f: fn(&mut api::Account, String)| {
+        }
+        let at = move || which.get().min(draft.with(|d| d.accounts.len().saturating_sub(1)));
+        let field = move |f: fn(&Account) -> String| move || draft.with(|d| d.accounts.get(at()).map(f).unwrap_or_default());
+        let set = move |f: fn(&mut Account, String)| {
             move |ev: ev::Event| {
                 let value = event_target_value(&ev);
+                let i = at();
                 draft.update(|d| {
-                    if let Some(a) = d.account.as_mut() {
+                    if let Some(a) = d.accounts.get_mut(i) {
                         f(a, value)
                     }
                 });
                 probe.set(None);
             }
         };
-        let pop = move || draft.with(|d| d.account.as_ref().is_some_and(|a| a.protocol == Protocol::Pop3));
+        let address = move || field(|a| a.address.clone())();
+        let pop = move || draft.with(|d| d.accounts.get(at()).is_some_and(|a| a.protocol == Protocol::Pop3));
         let check = move |_| {
-            let Some(account) = draft.get_untracked().account else { return };
-            let typed = Some(password.get_untracked()).filter(|p| !p.is_empty());
+            let Some(account) = draft.with_untracked(|d| d.accounts.get(at()).cloned()) else { return };
+            let typed = passwords.with_untracked(|p| p.get(&account.address).cloned()).filter(|p| !p.is_empty());
             probe.set(Some(Ok("Connecting…".into())));
             spawn_local(async move { probe.set(Some(api::test_account(account, typed, None).await)) });
         };
+        let remove = move |_| {
+            let i = at();
+            draft.update(|d| {
+                if i < d.accounts.len() {
+                    d.accounts.remove(i);
+                }
+            });
+            which.set(i.saturating_sub(1));
+            probe.set(None);
+        };
         view! {
-            <label class="gm-field">
-                <span>"Email address"</span>
-                <input type="email" prop:value=field(|a| a.address.clone()) on:input=set(|a, v| a.address = v.trim().to_string()) />
-            </label>
+            <div class="gm-accounts" role="tablist" aria-label="Accounts">
+                {move || draft
+                    .with(|d| d.accounts.iter().map(|a| a.address.clone()).collect::<Vec<_>>())
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, address)| {
+                        let label = if address.is_empty() { "New account".to_string() } else { address };
+                        view! {
+                            <button role="tab" aria-selected=move || (at() == i).to_string() on:click=move |_| { which.set(i); probe.set(None) }>
+                                {label}
+                            </button>
+                        }
+                    })
+                    .collect_view()}
+                <button class="gm-accounts__add" aria-label="Add an account" data-tip="Add an account" on:click=add>
+                    <span class="gm-ico" inner_html=crate::icons::svg("plus")></span>
+                </button>
+            </div>
+            <div class="gm-fields gm-fields--wide">
+                <label class="gm-field">
+                    <span>"Email address"</span>
+                    <input
+                        type="email"
+                        prop:value=address
+                        on:input=set(|a, v| a.address = v.trim().to_string())
+                        on:change=set(|a, v| {
+                            // A new account gets the usual servers for its address.
+                            if a.host.is_empty() {
+                                a.host = guess_host(&v, a.protocol);
+                                a.port = default_port(a.protocol, a.security);
+                                a.smtp = Smtp::default();
+                            }
+                            if a.username.is_empty() {
+                                a.username = v.trim().to_string();
+                            }
+                        })
+                    />
+                </label>
+                <label class="gm-field">
+                    <span>"Your name"</span>
+                    <input prop:value=field(|a| a.name.clone()) on:input=set(|a, v| a.name = v) />
+                </label>
+            </div>
             <label class="gm-field">
                 <span>"Password"</span>
-                <input type="password" placeholder="Unchanged" prop:value=move || password.get() on:input=move |ev| password.set(event_target_value(&ev)) />
+                <input
+                    type="password"
+                    placeholder=move || if draft.with(|d| d.accounts.get(at()).is_some_and(|a| a.store.is_empty())) { "Needed for a new account" } else { "Unchanged" }
+                    prop:value=move || passwords.with(|p| p.get(&address()).cloned().unwrap_or_default())
+                    on:input=move |ev| {
+                        let value = event_target_value(&ev);
+                        passwords.update(|p| {
+                            p.insert(address(), value);
+                        });
+                    }
+                />
             </label>
             <div class="gm-fields gm-fields--3">
                 <label class="gm-field">
@@ -140,12 +223,7 @@ pub fn SettingsSheet(
                     <span>"Protocol"</span>
                     <select on:change=set(|a, v| {
                         a.protocol = if v == "imap" { Protocol::Imap } else { Protocol::Pop3 };
-                        a.port = match (a.protocol, a.security) {
-                            (Protocol::Imap, Security::Tls) => 993,
-                            (Protocol::Imap, Security::Starttls) => 143,
-                            (Protocol::Pop3, Security::Tls) => 995,
-                            (Protocol::Pop3, Security::Starttls) => 110,
-                        };
+                        a.port = default_port(a.protocol, a.security);
                     })>
                         <option value="pop3" selected=pop>"POP3"</option>
                         <option value="imap" selected=move || !pop()>"IMAP"</option>
@@ -154,6 +232,26 @@ pub fn SettingsSheet(
                 <label class="gm-field">
                     <span>"Port"</span>
                     <input inputmode="numeric" prop:value=field(|a| a.port.to_string()) on:input=set(|a, v| a.port = v.trim().parse().unwrap_or(a.port)) />
+                </label>
+            </div>
+            <div class="gm-fields gm-fields--3">
+                <label class="gm-field">
+                    <span>"Sending server"</span>
+                    <input placeholder="Like the incoming one" prop:value=field(|a| a.smtp.host.clone()) on:input=set(|a, v| a.smtp.host = v.trim().to_string()) />
+                </label>
+                <label class="gm-field">
+                    <span>"Security"</span>
+                    <select on:change=set(|a, v| {
+                        a.smtp.security = if v == "starttls" { Security::Starttls } else { Security::Tls };
+                        a.smtp.port = if a.smtp.security == Security::Tls { 465 } else { 587 };
+                    })>
+                        <option value="tls" selected=move || draft.with(|d| d.accounts.get(at()).is_some_and(|a| a.smtp.security == Security::Tls))>"TLS"</option>
+                        <option value="starttls" selected=move || draft.with(|d| d.accounts.get(at()).is_some_and(|a| a.smtp.security == Security::Starttls))>"STARTTLS"</option>
+                    </select>
+                </label>
+                <label class="gm-field">
+                    <span>"Port"</span>
+                    <input inputmode="numeric" prop:value=field(|a| a.smtp.port.to_string()) on:input=set(|a, v| a.smtp.port = v.trim().parse().unwrap_or(a.smtp.port)) />
                 </label>
             </div>
             <div class="gm-fields gm-fields--wide">
@@ -168,7 +266,7 @@ pub fn SettingsSheet(
                             .into_iter()
                             .map(|m| {
                                 let label = if m == 1 { "Every minute".to_string() } else { format!("Every {m} minutes") };
-                                view! { <option value=m.to_string() selected=move || draft.with(|d| d.account.as_ref().is_some_and(|a| a.check_minutes == m))>{label}</option> }
+                                view! { <option value=m.to_string() selected=move || draft.with(|d| d.accounts.get(at()).is_some_and(|a| a.check_minutes == m))>{label}</option> }
                             })
                             .collect_view()}
                     </select>
@@ -181,7 +279,7 @@ pub fn SettingsSheet(
                         {[(1u32, "1 day after fetching"), (7, "7 days after fetching"), (14, "14 days after fetching"), (30, "30 days after fetching"), (0, "Forever")]
                             .into_iter()
                             .map(|(days, label)| view! {
-                                <option value=days.to_string() selected=move || draft.with(|d| d.account.as_ref().is_some_and(|a| a.keep_days == days))>{label}</option>
+                                <option value=days.to_string() selected=move || draft.with(|d| d.accounts.get(at()).is_some_and(|a| a.keep_days == days))>{label}</option>
                             })
                             .collect_view()}
                     </select>
@@ -194,7 +292,11 @@ pub fn SettingsSheet(
                 Ok(m) => view! { <p class="gm-probe is-ok" role="status">{m}</p> }.into_any(),
                 Err(e) => view! { <p class="gm-probe is-error" role="status">{e}</p> }.into_any(),
             })}
-            <button class="gm-link" on:click=check>"Check connection"</button>
+            <div class="gm-row-actions">
+                <button class="gm-link" on:click=check>"Check connection"</button>
+                <button class="gm-link" on:click=remove>"Remove this account"</button>
+            </div>
+            <p class="gm-note">"Removing an account stops fetching and sending for it. Its mail stays on this computer."</p>
         }
         .into_any()
     };
@@ -247,12 +349,39 @@ pub fn SettingsSheet(
             }
         };
         view! {
+            <label class="gm-check">
+                <input
+                    type="checkbox"
+                    prop:checked=move || draft.with(|d| d.reading.conversations)
+                    on:change=move |_| draft.update(|d| d.reading.conversations = !d.reading.conversations)
+                />
+                <span>
+                    "Group messages into conversations"
+                    <small>"Replies sit under one row, and the reading pane shows the whole exchange, your own replies included"</small>
+                </span>
+            </label>
             <p>"Mark a message as read"</p>
             <div class="gm-stack" role="radiogroup" aria-label="Mark as read">
                 {choice(MarkRead::Open, "When I open it", "Right away")}
                 {choice(MarkRead::Delay, "After a few seconds", "Only if it stays open for 3 seconds, so skimming past doesn’t count")}
                 {choice(MarkRead::Never, "Only when I say so", "With the unread key or button")}
             </div>
+        }
+    };
+
+    let writing = move || {
+        view! {
+            <label class="gm-field">
+                <span>"Signature"</span>
+                <textarea
+                    class="gm-signature"
+                    rows="5"
+                    placeholder="Added under new messages and replies"
+                    prop:value=move || draft.with(|d| d.writing.signature.clone())
+                    on:input=move |ev| draft.update(|d| d.writing.signature = event_target_value(&ev))
+                ></textarea>
+            </label>
+            <p class="gm-note">"It goes under the usual “-- ” line, so mail apps can tell it from the message. Ctrl+Enter sends a message; Esc keeps it in Drafts."</p>
         }
     };
 
@@ -363,6 +492,7 @@ pub fn SettingsSheet(
                     Tab::Account => account().into_any(),
                     Tab::Look => look().into_any(),
                     Tab::Reading => reading().into_any(),
+                    Tab::Writing => writing().into_any(),
                     Tab::Pictures => pictures().into_any(),
                     Tab::Keys => shortcuts().into_any(),
                 }}
@@ -375,4 +505,21 @@ pub fn SettingsSheet(
         </section>
     }
     .into_any()
+}
+
+/// A new account in the Accounts tab; the address fills in the servers.
+fn blank() -> Account {
+    Account {
+        protocol: Protocol::Pop3,
+        address: String::new(),
+        name: String::new(),
+        host: String::new(),
+        port: 995,
+        security: Security::Tls,
+        username: String::new(),
+        keep_days: 14,
+        check_minutes: 5,
+        store: String::new(),
+        smtp: Smtp::default(),
+    }
 }

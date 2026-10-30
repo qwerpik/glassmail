@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use leptos::{ev, prelude::*, task::spawn_local};
 
-use crate::api::{self, Account, Detected, Protocol, Security, SetupRequest, Theme};
+use crate::api::{self, Account, Detected, Protocol, Security, SetupRequest, Smtp, Theme};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Step {
@@ -83,6 +83,8 @@ pub fn Onboarding(
         },
         keep_days: 14,
         check_minutes: 5,
+        store: String::new(),
+        smtp: Smtp::default(),
     };
     let finish = move || {
         step.set(Step::Saving);
@@ -447,7 +449,7 @@ pub fn Onboarding(
 }
 
 /// A likely server for an address; the form lets people change it.
-fn guess_host(address: &str, protocol: Protocol) -> String {
+pub fn guess_host(address: &str, protocol: Protocol) -> String {
     let domain = address.rsplit_once('@').map(|(_, d)| d.trim().to_lowercase()).unwrap_or_default();
     let imap = protocol == Protocol::Imap;
     match domain.as_str() {
@@ -461,7 +463,7 @@ fn guess_host(address: &str, protocol: Protocol) -> String {
     }
 }
 
-fn default_port(protocol: Protocol, security: Security) -> u16 {
+pub fn default_port(protocol: Protocol, security: Security) -> u16 {
     match (protocol, security) {
         (Protocol::Pop3, Security::Tls) => 995,
         (Protocol::Pop3, Security::Starttls) => 110,

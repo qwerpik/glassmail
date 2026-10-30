@@ -1,22 +1,45 @@
-//! Access to a Maildir++ tree (Evolution's "On This Computer" store): the root
-//! is Inbox and every `.Name` subdirectory is another folder. The only write is
-//! [`set_flags`], which renames a file to change its flags, as the Maildir
-//! format intends; nothing is ever deleted or rewritten.
+//! Access to Maildir++ trees: each account's own store, or one Maildir read as
+//! it is (Evolution's "On This Computer" store by default). The root is Inbox
+//! and every `.Name` subdirectory is another folder. Writes are renames (flags
+//! and moves, as the Maildir format intends), new files in Sent and Drafts, and
+//! deleting from Trash, Junk and Drafts.
+//!
+//! Headers and previews are parsed once per file and kept (in memory and in
+//! `cache/messages.json`), so big folders list fast; conversations are built
+//! from Message-ID, In-Reply-To and References across an account's folders.
 
 use std::{
+    collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
+    sync::{LazyLock, Mutex},
 };
 
-use chrono::{DateTime, Datelike, Local, TimeZone};
-use mail_parser::{Address, Message, MessageParser, MimeHeaders, PartType};
 use base64::Engine;
-use serde::Serialize;
+use chrono::{DateTime, Datelike, Local, TimeZone};
+use mail_parser::{Address, HeaderValue, Message, MessageParser, MimeHeaders, PartType};
+use serde::{Deserialize, Serialize};
+
+use crate::config;
 
 /// Evolution (Flatpak) keeps POP mail here.
 const DEFAULT_ROOT: &str = ".var/app/org.gnome.Evolution/data/evolution/mail/local";
 const FOLDER_ORDER: &[&str] = &["Inbox", "Drafts", "Sent", "Junk", "Trash", "Archive"];
 const SNIPPET_CHARS: usize = 180;
+
+/// One Maildir glassmail shows: an account's own store, or a Maildir that
+/// belongs to no account (`account` empty).
+pub struct Source {
+    pub account: String,
+    pub root: PathBuf,
+}
+
+#[derive(Serialize)]
+pub struct Mailbox {
+    account: String,
+    folders: Vec<Folder>,
+    error: Option<String>,
+}
 
 #[derive(Serialize)]
 pub struct Folder {
@@ -25,9 +48,10 @@ pub struct Folder {
     unread: usize,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct Summary {
     id: String,
+    folder: String,
     from: String,
     subject: Option<String>,
     snippet: String,
@@ -35,6 +59,12 @@ pub struct Summary {
     timestamp: i64,
     unread: bool,
     flagged: bool,
+    attachment: bool,
+    /// Messages with the same `thread` are one conversation.
+    thread: String,
+    /// Its Message-ID (or file key): the same message in two folders shares it.
+    #[serde(skip)]
+    node: String,
 }
 
 #[derive(Serialize)]
@@ -44,6 +74,7 @@ pub struct Full {
     from_name: String,
     from_addr: String,
     to: String,
+    cc: String,
     date: String,
     html: Option<String>,
     /// The HTML asks for pictures from the internet (blocked until allowed).
@@ -61,45 +92,95 @@ pub struct Attachment {
 }
 
 /// One message file: its stable key (the part before `:2,`) and its flags.
-struct Entry {
-    path: PathBuf,
-    key: String,
-    flags: String,
+#[derive(Clone)]
+pub struct Entry {
+    pub path: PathBuf,
+    pub key: String,
+    pub flags: String,
 }
 
-/// The Maildir to read: `GLASSMAIL_MAILDIR`, else glassmail's own store once
-/// an account is set up, else a Maildir chosen in setup, else Evolution's.
-pub fn root() -> PathBuf {
+/// What a list row and a conversation need from a message, parsed once.
+#[derive(Serialize, Deserialize, Clone)]
+struct Meta {
+    from: String,
+    subject: Option<String>,
+    snippet: String,
+    timestamp: i64,
+    message_id: Option<String>,
+    /// In-Reply-To and References: the messages this one answers.
+    parents: Vec<String>,
+    attachment: bool,
+}
+
+/// Meta per message key, per folder directory.
+#[derive(Serialize, Deserialize, Default)]
+struct Cache {
+    folders: HashMap<String, HashMap<String, Meta>>,
+    #[serde(skip)]
+    dirty: bool,
+}
+
+static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(|| {
+    let cache = fs::read(cache_file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    Mutex::new(cache)
+});
+
+fn cache_file() -> PathBuf {
+    config::data_dir().join("cache/messages.json")
+}
+
+/// The Maildirs to show: `GLASSMAIL_MAILDIR`, else every account's own store,
+/// else a Maildir chosen in setup, else Evolution's.
+pub fn sources() -> Vec<Source> {
+    let one = |root: PathBuf| vec![Source { account: String::new(), root }];
     if let Some(dir) = std::env::var_os("GLASSMAIL_MAILDIR") {
-        return PathBuf::from(dir);
+        return one(PathBuf::from(dir));
     }
-    match crate::config::get() {
-        Ok(c) if c.account.is_some() => crate::config::mail_dir(),
-        Ok(crate::config::Config { maildir: Some(dir), .. }) => dir,
-        _ => dirs::home_dir().unwrap_or_default().join(DEFAULT_ROOT),
+    match config::get() {
+        Ok(c) if !c.accounts.is_empty() => {
+            c.accounts.iter().map(|a| Source { account: a.address.clone(), root: config::mail_dir(a) }).collect()
+        }
+        Ok(config::Config { maildir: Some(dir), .. }) => one(dir),
+        _ => one(dirs::home_dir().unwrap_or_default().join(DEFAULT_ROOT)),
     }
 }
 
-pub fn folders() -> Result<Vec<Folder>, String> {
-    let root = root();
+/// The Maildir of an account; an empty address means the first one. With
+/// `GLASSMAIL_MAILDIR` set, that Maildir stands in for every account.
+pub fn root(account: &str) -> Result<PathBuf, String> {
+    if let Some(dir) = std::env::var_os("GLASSMAIL_MAILDIR") {
+        return Ok(PathBuf::from(dir));
+    }
+    let all = sources();
+    all.iter()
+        .find(|s| s.account == account)
+        .or_else(|| if account.is_empty() { all.first() } else { None })
+        .map(|s| s.root.clone())
+        .ok_or_else(|| format!("There's no account {account}"))
+}
+
+pub fn mailboxes() -> Vec<Mailbox> {
+    sources()
+        .into_iter()
+        .map(|s| match folders(&s.root) {
+            Ok(folders) => Mailbox { account: s.account, folders, error: None },
+            // An account that hasn't fetched yet has an empty Inbox, not an error.
+            Err(_) if !s.account.is_empty() => {
+                Mailbox { account: s.account, folders: vec![Folder { name: "Inbox".into(), total: 0, unread: 0 }], error: None }
+            }
+            Err(e) => Mailbox { account: s.account, folders: Vec::new(), error: Some(e) },
+        })
+        .collect()
+}
+
+fn folders(root: &Path) -> Result<Vec<Folder>, String> {
     if !root.join("cur").is_dir() {
         return Err(format!("No mailbox found at {}", root.display()));
     }
-    let mut names = vec!["Inbox".to_string()];
-    for dir in fs::read_dir(&root).map_err(|e| e.to_string())?.flatten() {
-        let name = dir.file_name().to_string_lossy().into_owned();
-        // `.#evolution` and friends are Evolution's own state, not folders.
-        if let Some(name) = name.strip_prefix('.')
-            && !name.contains('#')
-            && dir.path().join("cur").is_dir()
-        {
-            names.push(name.to_string());
-        }
-    }
-    let mut out: Vec<Folder> = names
+    let mut out: Vec<Folder> = folder_dirs(root)
         .into_iter()
-        .map(|name| {
-            let entries = folder_dir(&root, &name).map(|d| entries(&d)).unwrap_or_default();
+        .map(|(name, dir)| {
+            let entries = entries(&dir);
             let unread = entries.iter().filter(|e| !e.flags.contains('S')).count();
             Folder { name, total: entries.len(), unread }
         })
@@ -111,36 +192,217 @@ pub fn folders() -> Result<Vec<Folder>, String> {
     Ok(out)
 }
 
-pub fn list(folder: &str) -> Result<Vec<Summary>, String> {
-    let dir = folder_dir(&root(), folder).ok_or_else(|| format!("Unknown folder {folder}"))?;
-    let parser = MessageParser::default();
+/// Every folder of a Maildir++ tree with its directory, Inbox first.
+pub fn folder_dirs(root: &Path) -> Vec<(String, PathBuf)> {
+    let mut out = vec![("Inbox".to_string(), root.to_path_buf())];
+    for dir in fs::read_dir(root).into_iter().flatten().flatten() {
+        let name = dir.file_name().to_string_lossy().into_owned();
+        // `.#evolution` and friends are Evolution's own state, not folders.
+        if let Some(name) = name.strip_prefix('.')
+            && !name.contains('#')
+            && dir.path().join("cur").is_dir()
+        {
+            out.push((name.to_string(), dir.path()));
+        }
+    }
+    out
+}
+
+pub fn list(account: &str, folder: &str) -> Result<Vec<Summary>, String> {
+    let root = root(account)?;
+    let dir = folder_dir(&root, folder).ok_or_else(|| format!("Unknown folder {folder}"))?;
+    let threads = threads(&root);
     let now = Local::now();
-    let mut out: Vec<Summary> = entries(&dir)
-        .into_iter()
-        .filter_map(|e| {
-            let raw = fs::read(&e.path).ok()?;
-            let msg = parser.parse(&raw)?;
-            let timestamp = msg.date().map(|d| d.to_timestamp()).unwrap_or_default();
-            let (name, addr) = sender(&msg);
-            Some(Summary {
-                from: if name.is_empty() { addr } else { name },
-                subject: subject(&msg),
-                snippet: snippet(&msg),
-                date: short_date(timestamp, &now),
-                timestamp,
-                unread: !e.flags.contains('S'),
-                flagged: e.flags.contains('F'),
-                id: e.key,
-            })
-        })
-        .collect();
+    let mut out: Vec<Summary> =
+        metas(&dir).into_iter().map(|(e, m)| summary(folder, e, m, &threads, &now)).collect();
     out.sort_by_key(|m| std::cmp::Reverse(m.timestamp));
+    save_cache();
     Ok(out)
 }
 
-pub fn get(folder: &str, id: &str) -> Result<Full, String> {
-    let (_, entry) = find(folder, id)?;
-    let raw = fs::read(&entry.path).map_err(|e| e.to_string())?;
+/// Summaries for some messages of a folder, in the order given (search results).
+pub fn summaries(account: &str, folder: &str, keys: &[String]) -> Result<Vec<Summary>, String> {
+    let root = root(account)?;
+    let dir = folder_dir(&root, folder).ok_or_else(|| format!("Unknown folder {folder}"))?;
+    let threads = threads(&root);
+    let now = Local::now();
+    let mut found: HashMap<String, Summary> =
+        metas(&dir).into_iter().map(|(e, m)| summary(folder, e, m, &threads, &now)).map(|s| (s.id.clone(), s)).collect();
+    save_cache();
+    Ok(keys.iter().filter_map(|k| found.remove(k)).collect())
+}
+
+/// Every message of the conversation `id` belongs to, oldest first, from all
+/// of the account's folders; Trash and Junk only when that's where it is.
+pub fn conversation(account: &str, folder: &str, id: &str) -> Result<Vec<Summary>, String> {
+    let root = root(account)?;
+    let threads = threads(&root);
+    let now = Local::now();
+    let mut all = Vec::new();
+    for (name, dir) in folder_dirs(&root) {
+        if name != folder && matches!(name.as_str(), "Trash" | "Junk") {
+            continue;
+        }
+        all.extend(metas(&dir).into_iter().map(|(e, m)| summary(&name, e, m, &threads, &now)));
+    }
+    save_cache();
+    let thread = all
+        .iter()
+        .find(|m| m.folder == folder && m.id == id)
+        .map(|m| m.thread.clone())
+        .ok_or("This message was moved or deleted in another app")?;
+    all.retain(|m| m.thread == thread);
+    // File keys start with the delivery time: the order when dates are equal or missing.
+    all.sort_by(|a, b| a.timestamp.cmp(&b.timestamp).then_with(|| a.id.cmp(&b.id)));
+    // A copy in two folders (Sent and Inbox, say) shows once.
+    let mut seen = HashSet::new();
+    all.retain(|m| seen.insert(m.node.clone()));
+    Ok(all)
+}
+
+fn summary(folder: &str, e: Entry, m: Meta, threads: &HashMap<String, String>, now: &DateTime<Local>) -> Summary {
+    let node = node(&e.key, &m);
+    Summary {
+        thread: threads.get(&node).cloned().unwrap_or_else(|| node.clone()),
+        node,
+        folder: folder.to_string(),
+        from: m.from,
+        subject: m.subject,
+        snippet: m.snippet,
+        date: short_date(m.timestamp, now),
+        timestamp: m.timestamp,
+        unread: !e.flags.contains('S'),
+        flagged: e.flags.contains('F'),
+        attachment: m.attachment,
+        id: e.key,
+    }
+}
+
+/// A message's name in the conversation graph: its Message-ID, else its file key.
+fn node(key: &str, m: &Meta) -> String {
+    m.message_id.clone().unwrap_or_else(|| format!("key:{key}"))
+}
+
+/// Conversation of every message in the account: node → the conversation's
+/// name (union-find over the reply links).
+fn threads(root: &Path) -> HashMap<String, String> {
+    let mut parent: HashMap<String, String> = HashMap::new();
+    fn find(parent: &mut HashMap<String, String>, x: &str) -> String {
+        let mut at = x.to_string();
+        while let Some(up) = parent.get(&at).filter(|p| **p != at).cloned() {
+            at = up;
+        }
+        // Point everything on the way straight at the root.
+        let mut x = x.to_string();
+        while let Some(up) = parent.get(&x).filter(|p| **p != at).cloned() {
+            parent.insert(x, at.clone());
+            x = up;
+        }
+        at
+    }
+    for (_, dir) in folder_dirs(root) {
+        for (e, m) in metas(&dir) {
+            let me = node(&e.key, &m);
+            let mine = find(&mut parent, &me);
+            parent.entry(me.clone()).or_insert_with(|| me.clone());
+            for p in &m.parents {
+                let theirs = find(&mut parent, p);
+                parent.entry(p.clone()).or_insert_with(|| p.clone());
+                let mine = find(&mut parent, &mine);
+                if mine != theirs {
+                    // The smaller name wins, so a conversation's name doesn't depend on order.
+                    let (keep, drop) = if mine < theirs { (mine, theirs) } else { (theirs, mine) };
+                    parent.insert(drop, keep);
+                }
+            }
+        }
+    }
+    let nodes: Vec<String> = parent.keys().cloned().collect();
+    nodes.into_iter().map(|n| (n.clone(), find(&mut parent, &n))).collect()
+}
+
+/// The folder's messages with their meta, parsing only files not seen before.
+fn metas(dir: &Path) -> Vec<(Entry, Meta)> {
+    let entries = entries(dir);
+    let Ok(mut cache) = CACHE.lock() else { return Vec::new() };
+    let cache = &mut *cache;
+    let slot = cache.folders.entry(dir.to_string_lossy().into_owned()).or_default();
+    let mut out = Vec::with_capacity(entries.len());
+    let mut changed = false;
+    for e in entries {
+        let meta = match slot.get(&e.key) {
+            Some(m) => m.clone(),
+            None => {
+                let Some(m) = fs::read(&e.path).ok().and_then(|raw| parse_meta(&raw)) else { continue };
+                slot.insert(e.key.clone(), m.clone());
+                changed = true;
+                m
+            }
+        };
+        out.push((e, meta));
+    }
+    if slot.len() != out.len() {
+        let present: HashSet<&str> = out.iter().map(|(e, _)| e.key.as_str()).collect();
+        slot.retain(|k, _| present.contains(k.as_str()));
+        changed = true;
+    }
+    cache.dirty |= changed;
+    out
+}
+
+fn parse_meta(raw: &[u8]) -> Option<Meta> {
+    let msg = MessageParser::default().parse(raw)?;
+    let (name, addr) = sender(&msg);
+    let mut parents: Vec<String> = ids(msg.references());
+    for id in ids(msg.in_reply_to()) {
+        if !parents.contains(&id) {
+            parents.push(id);
+        }
+    }
+    Some(Meta {
+        from: if name.is_empty() { addr } else { name },
+        subject: subject(&msg),
+        snippet: snippet(&msg),
+        timestamp: msg.date().map(|d| d.to_timestamp()).unwrap_or_default(),
+        message_id: msg.message_id().map(|id| id.trim().to_string()).filter(|id| !id.is_empty()),
+        parents,
+        attachment: msg.attachments().any(|p| p.attachment_name().is_some() && p.content_id().is_none()),
+    })
+}
+
+/// Message ids in a References or In-Reply-To header.
+fn ids(header: &HeaderValue) -> Vec<String> {
+    match header {
+        HeaderValue::Text(t) => vec![t.trim().to_string()],
+        HeaderValue::TextList(list) => list.iter().map(|t| t.trim().to_string()).collect(),
+        _ => Vec::new(),
+    }
+    .into_iter()
+    .filter(|id| !id.is_empty())
+    .collect()
+}
+
+/// Writes the parsed meta to disk when something changed, for a fast next start.
+fn save_cache() {
+    let Ok(mut cache) = CACHE.lock() else { return };
+    if !cache.dirty {
+        return;
+    }
+    cache.dirty = false;
+    let file = cache_file();
+    let Ok(bytes) = serde_json::to_vec(&*cache) else { return };
+    if let Some(dir) = file.parent()
+        && fs::create_dir_all(dir).is_ok()
+    {
+        let tmp = file.with_extension("json.tmp");
+        if fs::write(&tmp, bytes).is_ok() {
+            let _ = fs::rename(tmp, file);
+        }
+    }
+}
+
+pub fn get(account: &str, folder: &str, id: &str) -> Result<Full, String> {
+    let raw = raw(account, folder, id)?;
     let msg = MessageParser::default().parse(&raw).ok_or("Could not read this message")?;
     let (from_name, from_addr) = sender(&msg);
     let timestamp = msg.date().map(|d| d.to_timestamp()).unwrap_or_default();
@@ -178,17 +440,24 @@ pub fn get(folder: &str, id: &str) -> Result<Full, String> {
         })
         .collect();
     Ok(Full {
-        id: entry.key,
+        id: id.to_string(),
         subject: subject(&msg),
         from_name,
         from_addr,
         to: addresses(msg.to()),
+        cc: addresses(msg.cc()),
         date: long_date(timestamp),
         html,
         remote_images,
         text,
         attachments,
     })
+}
+
+/// A message's bytes as stored.
+pub fn raw(account: &str, folder: &str, id: &str) -> Result<Vec<u8>, String> {
+    let (_, entry) = find(&root(account)?, folder, id)?;
+    fs::read(&entry.path).map_err(|e| e.to_string())
 }
 
 /// Does the HTML load pictures or backgrounds from the network?
@@ -208,27 +477,31 @@ fn image_type(part: &mail_parser::MessagePart) -> Option<String> {
         .then(|| format!("image/{}", sub.to_ascii_lowercase()))
 }
 
-/// Moves a message to another folder, made when it doesn't exist yet. The
-/// file keeps its name, so its flags and its id stay the same.
-pub fn move_to(folder: &str, id: &str, to: &str) -> Result<(), String> {
+/// Moves messages to another folder of the same account, made when it doesn't
+/// exist yet. Files keep their names, so their flags and ids stay the same.
+pub fn move_to(account: &str, folder: &str, ids: &[String], to: &str) -> Result<(), String> {
     let to = to.trim();
     if to.is_empty() || to.contains(['/', '\\', '#']) || to.starts_with('.') || to.contains("..") || to == folder {
         return Err(format!("Can't move to “{to}”"));
     }
-    let (_, entry) = find(folder, id)?;
-    let target = crate::store::folder(&root(), to);
+    let root = root(account)?;
+    let target = crate::store::folder(&root, to);
     crate::store::ensure(&target).map_err(|e| e.to_string())?;
-    let sub = entry.path.parent().and_then(Path::file_name).ok_or("Bad message path")?;
-    let name = entry.path.file_name().ok_or("Bad message path")?;
-    fs::rename(&entry.path, target.join(sub).join(name)).map_err(|e| e.to_string())
+    for id in ids {
+        let (_, entry) = find(&root, folder, id)?;
+        let sub = entry.path.parent().and_then(Path::file_name).ok_or("Bad message path")?;
+        let name = entry.path.file_name().ok_or("Bad message path")?;
+        fs::rename(&entry.path, target.join(sub).join(name)).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// Deletes every message in Trash or Junk for good. Returns how many.
-pub fn empty(folder: &str) -> Result<usize, String> {
+pub fn empty(account: &str, folder: &str) -> Result<usize, String> {
     if folder != "Trash" && folder != "Junk" {
         return Err("Only Trash and Junk can be emptied".into());
     }
-    let dir = folder_dir(&root(), folder).ok_or_else(|| format!("There's no {folder} folder"))?;
+    let dir = folder_dir(&root(account)?, folder).ok_or_else(|| format!("There's no {folder} folder"))?;
     let all = entries(&dir);
     for e in &all {
         fs::remove_file(&e.path).map_err(|e| e.to_string())?;
@@ -236,23 +509,35 @@ pub fn empty(folder: &str) -> Result<usize, String> {
     Ok(all.len())
 }
 
+/// Deletes one draft for good (a sent or discarded one).
+pub fn remove_draft(account: &str, id: &str) -> Result<(), String> {
+    let (_, entry) = find(&root(account)?, "Drafts", id)?;
+    fs::remove_file(&entry.path).map_err(|e| e.to_string())
+}
+
+/// Stores a message glassmail wrote (Sent, Drafts) and returns its id.
+pub fn add(account: &str, folder: &str, raw: &[u8], flags: &str) -> Result<String, String> {
+    let dir = crate::store::folder(&root(account)?, folder);
+    crate::store::deliver(&dir, raw, Some(flags)).map_err(|e| e.to_string())
+}
+
 /// An attachment's file name and bytes.
-pub fn attachment(folder: &str, id: &str, index: usize) -> Result<(String, Vec<u8>), String> {
-    let (_, entry) = find(folder, id)?;
-    let raw = fs::read(&entry.path).map_err(|e| e.to_string())?;
+pub fn attachment(account: &str, folder: &str, id: &str, index: usize) -> Result<(String, Vec<u8>), String> {
+    let raw = raw(account, folder, id)?;
     let msg = MessageParser::default().parse(&raw).ok_or("Could not read this message")?;
     let part = msg.attachments().nth(index).ok_or("This attachment is gone")?;
     let name = part.attachment_name().unwrap_or("attachment").to_string();
     Ok((name, part.contents().to_vec()))
 }
 
-/// Adds and removes flags (`S` seen, `F` flagged) by renaming the message
-/// file. A message still in `new/` moves to `cur/`, as the Maildir spec says.
-pub fn set_flags(folder: &str, id: &str, add: &str, remove: &str) -> Result<(), String> {
-    if !add.chars().chain(remove.chars()).all(|c| "FS".contains(c)) {
+/// Adds and removes flags (`S` seen, `F` flagged, `R` replied, `P` forwarded)
+/// by renaming the message file. A message still in `new/` moves to `cur/`,
+/// as the Maildir spec says.
+pub fn set_flags(account: &str, folder: &str, id: &str, add: &str, remove: &str) -> Result<(), String> {
+    if !add.chars().chain(remove.chars()).all(|c| "FPRS".contains(c)) {
         return Err("Unsupported flag".into());
     }
-    let (dir, entry) = find(folder, id)?;
+    let (dir, entry) = find(&root(account)?, folder, id)?;
     let mut flags: Vec<char> = entry.flags.chars().filter(|c| !remove.contains(*c)).chain(add.chars()).collect();
     flags.sort_unstable();
     flags.dedup();
@@ -263,11 +548,11 @@ pub fn set_flags(folder: &str, id: &str, add: &str, remove: &str) -> Result<(), 
     Ok(())
 }
 
-fn find(folder: &str, id: &str) -> Result<(PathBuf, Entry), String> {
+fn find(root: &Path, folder: &str, id: &str) -> Result<(PathBuf, Entry), String> {
     if id.is_empty() || id.contains(['/', '\\']) || id.starts_with('.') {
         return Err("Bad message id".into());
     }
-    let dir = folder_dir(&root(), folder).ok_or_else(|| format!("Unknown folder {folder}"))?;
+    let dir = folder_dir(root, folder).ok_or_else(|| format!("Unknown folder {folder}"))?;
     let entry = entries(&dir)
         .into_iter()
         .find(|e| e.key == id)
@@ -277,7 +562,7 @@ fn find(folder: &str, id: &str) -> Result<(PathBuf, Entry), String> {
 
 /// `Inbox` is the Maildir root, anything else is `.Name`. Rejects names that
 /// could leave the tree.
-fn folder_dir(root: &Path, name: &str) -> Option<PathBuf> {
+pub fn folder_dir(root: &Path, name: &str) -> Option<PathBuf> {
     if name.is_empty() || name.contains(['/', '\\']) || name.starts_with('.') || name.contains("..") {
         return None;
     }
@@ -285,7 +570,7 @@ fn folder_dir(root: &Path, name: &str) -> Option<PathBuf> {
     dir.join("cur").is_dir().then_some(dir)
 }
 
-fn entries(dir: &Path) -> Vec<Entry> {
+pub fn entries(dir: &Path) -> Vec<Entry> {
     ["cur", "new"]
         .iter()
         .filter_map(|sub| fs::read_dir(dir.join(sub)).ok())
@@ -306,7 +591,7 @@ fn subject(msg: &Message) -> Option<String> {
     msg.subject().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
 }
 
-fn sender(msg: &Message) -> (String, String) {
+pub fn sender(msg: &Message) -> (String, String) {
     let first = msg.from().and_then(Address::first);
     let name = first.and_then(|a| a.name()).unwrap_or_default().trim().trim_matches('"').to_string();
     let addr = first.and_then(|a| a.address()).unwrap_or_default().to_string();
@@ -362,6 +647,11 @@ fn short_date(ts: i64, now: &DateTime<Local>) -> String {
     }
 }
 
+/// A date as quoted in replies and forwards: `Mon 12 Oct 2026, 14:32`.
+pub fn full_date(ts: i64) -> String {
+    local(ts).map(|d| d.format("%a %-d %b %Y, %H:%M").to_string()).unwrap_or_default()
+}
+
 /// Reading-pane dates: `Today, 14:32` or `Mon 12 Oct 2026, 14:32`.
 fn long_date(ts: i64) -> String {
     let Some(d) = local(ts) else { return String::new() };
@@ -377,64 +667,82 @@ mod tests {
     use super::*;
 
     /// Flags change by rename only (a message in `new/` moves to `cur/`), moves
-    /// keep the id and flags, and only Trash and Junk can be emptied. One test,
-    /// since it points GLASSMAIL_MAILDIR at its own folder.
+    /// keep the id and flags, only Trash and Junk can be emptied, and replies
+    /// join their conversation across folders. One test, since it points
+    /// GLASSMAIL_MAILDIR and GLASSMAIL_DATA_DIR at its own folders.
     #[test]
-    fn flags_moves_and_emptying() {
+    fn flags_moves_emptying_and_conversations() {
         let root = std::env::temp_dir().join(format!("glassmail-test-{}", std::process::id()));
-        for sub in ["cur", "new", "tmp"] {
+        for sub in ["cur", "new", "tmp", ".Sent/cur", ".Sent/new", ".Sent/tmp"] {
             fs::create_dir_all(root.join(sub)).unwrap();
         }
-        fs::write(root.join("new/1700000000.1_1.host"), "Subject: hi\r\n\r\nbody").unwrap();
-        // SAFETY: the only test that touches GLASSMAIL_MAILDIR.
-        unsafe { std::env::set_var("GLASSMAIL_MAILDIR", &root) };
-        let id = "1700000000.1_1.host";
-        let name = |dir: &str| fs::read_dir(root.join(dir)).unwrap().next().unwrap().unwrap().file_name();
-        set_flags("Inbox", id, "S", "").unwrap();
-        assert_eq!(name("cur"), "1700000000.1_1.host:2,S");
-        set_flags("Inbox", id, "F", "").unwrap();
-        assert_eq!(name("cur"), "1700000000.1_1.host:2,FS");
-        set_flags("Inbox", id, "", "S").unwrap();
-        assert_eq!(name("cur"), "1700000000.1_1.host:2,F");
-        assert!(set_flags("Inbox", id, "T", "").is_err());
-        assert!(set_flags("../etc", "x", "S", "").is_err());
+        fs::write(root.join("new/1700000000.1_1.host"), "Message-ID: <a@x>\r\nSubject: hi\r\n\r\nbody").unwrap();
+        fs::write(root.join(".Sent/cur/1700000100.1_2.host:2,S"), "Message-ID: <b@x>\r\nIn-Reply-To: <a@x>\r\nSubject: Re: hi\r\n\r\nreply").unwrap();
+        fs::write(root.join("cur/1700000200.1_3.host:2,"), "Message-ID: <c@x>\r\nReferences: <a@x> <b@x>\r\nSubject: Re: hi\r\n\r\nagain").unwrap();
+        fs::write(root.join("cur/1700000300.1_4.host:2,"), "Message-ID: <d@x>\r\nSubject: other\r\n\r\nalone").unwrap();
+        // SAFETY: the only test that touches these variables.
+        unsafe {
+            std::env::set_var("GLASSMAIL_MAILDIR", &root);
+            std::env::set_var("GLASSMAIL_DATA_DIR", root.join("data"));
+        }
 
-        move_to("Inbox", id, "Archive").unwrap();
+        let inbox = list("", "Inbox").unwrap();
+        let thread = |key: &str| inbox.iter().find(|m| m.id == key).unwrap().thread.clone();
+        assert_eq!(thread("1700000000.1_1.host"), thread("1700000200.1_3.host"));
+        assert_ne!(thread("1700000000.1_1.host"), thread("1700000300.1_4.host"));
+        let talk = conversation("", "Inbox", "1700000200.1_3.host").unwrap();
+        assert_eq!(talk.iter().map(|m| m.folder.as_str()).collect::<Vec<_>>(), ["Inbox", "Sent", "Inbox"]);
+
+        let id = "1700000000.1_1.host";
+        let ids = [id.to_string()];
+        let name = |dir: &str| fs::read_dir(root.join(dir)).unwrap().flatten().map(|e| e.file_name()).find(|n| n.to_string_lossy().starts_with("1700000000")).unwrap();
+        set_flags("", "Inbox", id, "S", "").unwrap();
+        assert_eq!(name("cur"), "1700000000.1_1.host:2,S");
+        set_flags("", "Inbox", id, "F", "").unwrap();
+        assert_eq!(name("cur"), "1700000000.1_1.host:2,FS");
+        set_flags("", "Inbox", id, "", "S").unwrap();
+        assert_eq!(name("cur"), "1700000000.1_1.host:2,F");
+        assert!(set_flags("", "Inbox", id, "T", "").is_err());
+        assert!(set_flags("", "../etc", "x", "S", "").is_err());
+
+        move_to("", "Inbox", &ids, "Archive").unwrap();
         assert_eq!(name(".Archive/cur"), "1700000000.1_1.host:2,F");
-        assert_eq!(list("Archive").unwrap().len(), 1);
-        move_to("Archive", id, "Trash").unwrap();
-        assert!(move_to("Trash", id, "../escape").is_err());
-        assert!(empty("Inbox").is_err());
-        assert_eq!(empty("Trash").unwrap(), 1);
-        assert!(list("Trash").unwrap().is_empty());
+        assert_eq!(list("", "Archive").unwrap().len(), 1);
+        move_to("", "Archive", &ids, "Trash").unwrap();
+        assert!(move_to("", "Trash", &ids, "../escape").is_err());
+        assert!(empty("", "Inbox").is_err());
+        assert_eq!(empty("", "Trash").unwrap(), 1);
+        assert!(list("", "Trash").unwrap().is_empty());
+        assert!(cache_file().is_file());
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// What one account lists: `GLASSMAIL_CONFIG_DIR=… GLASSMAIL_DATA_DIR=… GM_ACCOUNT=… cargo test -- --ignored --nocapture lists_an_account`.
+    #[test]
+    #[ignore]
+    fn lists_an_account() {
+        let account = std::env::var("GM_ACCOUNT").unwrap();
+        println!("root {:?}", root(&account));
+        for m in list(&account, "Inbox").unwrap() {
+            println!("{} {} {:?}", m.id, m.from, m.subject);
+        }
     }
 
     /// Smoke test against the real mailbox: `cargo test -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn reads_real_maildir() {
-        for f in folders().unwrap() {
-            let list = list(&f.name).unwrap();
-            assert_eq!(list.len(), f.total);
-            println!("{}: {} messages, {} unread", f.name, f.total, f.unread);
-            if let Some(first) = list.first() {
-                let full = get(&f.name, &first.id).unwrap();
-                println!(
-                    "  newest: {} | html={} text={} attachments={}",
-                    first.date,
-                    full.html.is_some(),
-                    full.text.is_some(),
-                    full.attachments.len()
-                );
+        for b in mailboxes() {
+            for f in b.folders {
+                let list = list(&b.account, &f.name).unwrap();
+                assert_eq!(list.len(), f.total);
+                let threads: HashSet<&str> = list.iter().map(|m| m.thread.as_str()).collect();
+                println!("{}: {} messages in {} conversations, {} unread", f.name, f.total, threads.len(), f.unread);
+                if let Some(first) = list.first() {
+                    let full = get(&b.account, &f.name, &first.id).unwrap();
+                    println!("  newest: {} | html={} text={} attachments={}", first.date, full.html.is_some(), full.text.is_some(), full.attachments.len());
+                }
             }
-            let (mut inline, mut remote) = (0, 0);
-            for m in &list {
-                let full = get(&f.name, &m.id).unwrap();
-                inline += full.html.as_deref().map_or(0, |h| h.matches("data:image/").count());
-                remote += full.remote_images as usize;
-            }
-            println!("  inline pictures: {inline}, messages with remote pictures: {remote}");
         }
     }
 }
