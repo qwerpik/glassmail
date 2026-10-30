@@ -549,7 +549,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                 <p class="gm-reader__none">"This message is encrypted with OpenPGP. glassmail can’t open encrypted mail yet."</p>
             }
             .into_any(),
-            _ => view! { <p class="gm-reader__none">"This message has no text."</p> }.into_any(),
+            _ => view! { <p class="gm-reader__none">"This message has no text"</p> }.into_any(),
         };
 
         view! {
@@ -767,9 +767,9 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                             Some((_, Err(e))) => view! { <p class="gm-empty">{e}</p> }.into_any(),
                             Some(_) if visible.with(Vec::is_empty) => {
                                 let text = if query.with(|q| q.trim().is_empty()) {
-                                    "This folder is empty.".to_string()
+                                    "This folder is empty".to_string()
                                 } else {
-                                    format!("Nothing matches “{}”.", query.get_untracked().trim())
+                                    format!("Nothing matches “{}”", query.get_untracked().trim())
                                 };
                                 view! { <p class="gm-empty">{text}</p> }.into_any()
                             }
@@ -946,7 +946,7 @@ fn empty_reader(keymap: Memo<Vec<(Action, String)>>) -> impl IntoView {
     let key = move |a: Action| keymap.with(|m| keys::show(&keys::key_of(m, a)));
     view! {
         <div class="gm-reader__empty">
-            <p>"Pick a message to read it."</p>
+            <p>"Pick a message to read it"</p>
             <p>
                 <kbd>{key(Action::Next)}</kbd>" and "<kbd>{key(Action::Previous)}</kbd>" move, "
                 <kbd>{key(Action::Archive)}</kbd>" archives, "<kbd>{key(Action::Delete)}</kbd>" moves to Trash, "

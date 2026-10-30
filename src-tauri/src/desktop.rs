@@ -45,7 +45,6 @@ pub struct Palette {
     flag: String,
     danger: String,
     glass_tint: String,
-    glass_rim: String,
 }
 
 pub fn read() -> Desktop {
@@ -178,8 +177,8 @@ fn palette(toml: &str) -> Option<Palette> {
         separator: ink.alpha(0.1),
         flag: tone("yellow", Rgb(224.0, 175.0, 104.0)).css(),
         danger: tone("red", Rgb(247.0, 118.0, 142.0)).css(),
-        glass_tint: surface.alpha(if dark { 0.5 } else { 0.55 }),
-        glass_rim: if dark { white.alpha(0.14) } else { white.alpha(0.7) },
+        // Dense enough to read as the theme's surface; the wallpaper only adds depth.
+        glass_tint: surface.alpha(if dark { 0.78 } else { 0.8 }),
     })
 }
 

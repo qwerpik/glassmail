@@ -218,7 +218,7 @@ pub fn Onboarding(
             {move || gmail().then(|| view! {
                 <p class="gm-note">
                     "Gmail: pick IMAP below and use an app password (Google Account, Security, App passwords). "
-                    "Or forward your Gmail to another address and add that one here."
+                    "Or forward your Gmail to another address and add that one here"
                 </p>
             })}
             <label class="gm-field">
@@ -396,7 +396,7 @@ pub fn Onboarding(
     let saving = move || {
         view! {
             <h2>"Setting up"</h2>
-            <p>{move || if account.get().is_some() { "Copying your mail. This takes a moment the first time." } else { "Saving your settings." }}</p>
+            <p>{move || if account.get().is_some() { "Copying your mail. This takes a moment the first time." } else { "Saving your settings…" }}</p>
         }
     };
 

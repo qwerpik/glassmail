@@ -226,7 +226,7 @@ pub fn SettingsSheet(
                 />
                 <span>
                     "Show HTML mail in dark colours in the dark look"
-                    <small>"The sun button in a message switches back to its own colours."</small>
+                    <small>"The sun button in a message switches back to its own colours"</small>
                 </span>
             </label>
         }
@@ -249,9 +249,9 @@ pub fn SettingsSheet(
         view! {
             <p>"Mark a message as read"</p>
             <div class="gm-stack" role="radiogroup" aria-label="Mark as read">
-                {choice(MarkRead::Open, "When I open it", "Right away.")}
-                {choice(MarkRead::Delay, "After a few seconds", "Only if it stays open for 3 seconds, so skimming past doesn’t count.")}
-                {choice(MarkRead::Never, "Only when I say so", "With the unread key or button.")}
+                {choice(MarkRead::Open, "When I open it", "Right away")}
+                {choice(MarkRead::Delay, "After a few seconds", "Only if it stays open for 3 seconds, so skimming past doesn’t count")}
+                {choice(MarkRead::Never, "Only when I say so", "With the unread key or button")}
             </div>
         }
     };
@@ -271,11 +271,11 @@ pub fn SettingsSheet(
             }
         };
         view! {
-            <p>"Pictures from the internet tell the sender when you open their mail."</p>
+            <p>"Pictures from the internet tell the sender when you open their mail"</p>
             <div class="gm-stack" role="radiogroup" aria-label="Pictures">
-                {choice(PicturePolicy::Ask, "Ask", "Blocked, with a bar to load them once or always for that sender.")}
-                {choice(PicturePolicy::Always, "Always load", "Every sender can see when you open their mail.")}
-                {choice(PicturePolicy::Never, "Never load", "No bar, no pictures from the internet.")}
+                {choice(PicturePolicy::Ask, "Ask", "Blocked, with a bar to load them once or always for that sender")}
+                {choice(PicturePolicy::Always, "Always load", "Every sender can see when you open their mail")}
+                {choice(PicturePolicy::Never, "Never load", "No bar, no pictures from the internet")}
             </div>
             <p>"Trusted senders"</p>
             {move || {
@@ -320,7 +320,7 @@ pub fn SettingsSheet(
                             <li>
                                 <span>
                                     {action.label()}
-                                    {move || clashes.with(|c| c.contains(&action)).then(|| view! { <small class="gm-clash">"Same key as another action; that one wins."</small> })}
+                                    {move || clashes.with(|c| c.contains(&action)).then(|| view! { <small class="gm-clash">"Same key as another action; that one wins"</small> })}
                                 </span>
                                 <button
                                     class="gm-keycap"
