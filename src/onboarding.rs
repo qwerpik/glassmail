@@ -150,8 +150,9 @@ pub fn Onboarding(
 
     let welcome = move || {
         view! {
+            <span class="gm-logo" aria-hidden="true" inner_html=crate::icons::svg("inbox")></span>
             <h1 class="gm-wordmark">"glassmail"</h1>
-            <p>"Mail that looks like the rest of your desktop. Three short steps: your account, your old mail, and the look."</p>
+            <p>"Mail in your desktop theme’s colours. Three short steps: your account, your old mail, and the look."</p>
             <div class="gm-card__actions">
                 <button class="gm-btn gm-btn--primary" on:click=move |_| step.set(Step::Account)>"Get started"</button>
             </div>
@@ -367,22 +368,24 @@ pub fn Onboarding(
                 </button>
             }
         };
-        let desktop_text = if desktop_palette.get() { "Your desktop theme’s colours" } else { "Light or dark, as your desktop is" };
+        let desktop_text = if desktop_palette.get() { "Your theme’s colours, light or dark as it is" } else { "Light or dark, as your desktop is" };
         view! {
             <p class="gm-step">"Step " {move || steps_total()} " of " {steps_total}</p>
             <h2>"Pick a look"</h2>
             <div class="gm-looks" role="radiogroup" aria-label="Look">
                 {option(Theme::Desktop, "Like my desktop", desktop_text.into())}
-                {option(Theme::Light, "Light", "Always light".into())}
-                {option(Theme::Dark, "Dark", "Always dark".into())}
+                {option(Theme::Light, "Light", "Always light, in the same colours".into())}
+                {option(Theme::Dark, "Dark", "Always dark, in the same colours".into())}
             </div>
             <div class="gm-preview" aria-hidden="true">
                 <div class="gm-row is-unread" aria-selected="true">
+                    {crate::app::avatar("Marta Kowalska")}
                     <span class="gm-row__from">"Marta Kowalska"</span><span class="gm-row__date">"14:32"</span>
                     <span class="gm-row__subject">"Dinner on Friday?"</span>
                     <span class="gm-row__snippet">"Are we still on for Friday? I booked the table for seven."</span>
                 </div>
                 <div class="gm-row">
+                    {crate::app::avatar("Studio Lumen")}
                     <span class="gm-row__from">"Studio Lumen"</span><span class="gm-row__date">"Yesterday"</span>
                     <span class="gm-row__subject">"Your prints are ready"</span>
                     <span class="gm-row__snippet">"Twelve prints on matte paper, ready for pickup."</span>
@@ -432,7 +435,7 @@ pub fn Onboarding(
 
     view! {
         <div class="gm-onboard">
-            <section class="gm-card gm-glass" aria-live="polite">
+            <section class="gm-card" aria-live="polite">
                 {move || match step.get() {
                     Step::Welcome => welcome().into_any(),
                     Step::Account => choose_account().into_any(),

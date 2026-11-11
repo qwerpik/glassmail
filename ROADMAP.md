@@ -73,6 +73,18 @@ name, which every Maildir client reads, so read/unread and flags already work in
 - [x] Multiple accounts in one sidebar, each with its own Maildir; add and remove them in Settings
 - [x] `imap` 3, without the old `imap-proto` that newer Rust will reject
 
+## Material 3 Expressive ✅
+
+The liquid-glass look is replaced (glass's own items under Design polish are dropped).
+
+- [x] Colours: Material dynamic colour (Content variant, 2025 spec) seeded by the Omarchy theme's accent, for light and dark; glassmail's own seed elsewhere
+- [x] Google Sans Flex (round axis on headlines) and Material Symbols Rounded, filled for the current folder
+- [x] Expanded navigation rail with a New message FAB; folds to a collapsed rail with badges below 1200 px
+- [x] List and reading pane as rounded surface panes; rows with avatars in Expressive shapes
+- [x] Floating toolbar with a Reply FAB; split buttons for attachments; snackbar; plain tooltips
+- [x] Dialogs, primary tabs, outlined text fields, switches, radio cards in connected groups
+- [x] State layers, shapes that change when pressed, Expressive spring motion, a morphing loading indicator
+
 ## v0.7 — Next
 
 - [ ] Address suggestions from mail you've had, while typing To

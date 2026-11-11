@@ -68,15 +68,17 @@ pub struct Attachment {
     pub size: usize,
 }
 
-/// The desktop's look (see `src-tauri/src/desktop.rs`); every part optional.
+/// The desktop's look (see `src-tauri/src/desktop.rs`): Material colour roles
+/// seeded by the theme's accent, for both modes, and the theme's own mode.
 #[derive(Clone, PartialEq, Deserialize)]
 pub struct Desktop {
-    pub rounding: Option<u32>,
-    pub gap: Option<u32>,
-    pub font: Option<String>,
-    /// Token name (`ink_muted`) to CSS colour, plus `mode`: "dark" or "light".
-    pub palette: Option<HashMap<String, String>>,
-    pub wallpaper: Option<String>,
+    /// "dark" or "light" when the theme says.
+    pub mode: Option<String>,
+    /// Whether the colours come from the desktop theme.
+    pub themed: bool,
+    /// Role (`on_primary_container`) to CSS colour.
+    pub light: HashMap<String, String>,
+    pub dark: HashMap<String, String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Default, Serialize, Deserialize)]

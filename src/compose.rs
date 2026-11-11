@@ -242,7 +242,7 @@ pub fn Compose(
                 <h2>{title}</h2>
                 <span class="gm-compose__state" role="status">{move || state.get()}</span>
                 <button class="gm-icon-btn" aria-label="Close" data-tip="Close, keeping the draft (Esc)" on:click=move |_| close()>
-                    <span class="gm-ico" inner_html=icons::svg("x")></span>
+                    <span class="gm-ico" inner_html=icons::svg("close")></span>
                 </button>
             </header>
             <div class="gm-compose__fields">
@@ -312,12 +312,12 @@ pub fn Compose(
                             view! {
                                 <li>
                                     <span class="gm-attachment">
-                                        <span class="gm-ico" inner_html=icons::svg("paperclip")></span>
+                                        <span class="gm-ico" inner_html=icons::svg("attach_file")></span>
                                         <span>{f.name}</span>
                                         <span class="gm-attachments__size">{size(f.size)}</span>
                                     </span>
                                     <button class="gm-attachment__save" aria-label=label data-tip="Remove" on:click=move |_| remove_file(path.clone())>
-                                        <span class="gm-ico" inner_html=icons::svg("x")></span>
+                                        <span class="gm-ico" inner_html=icons::svg("close")></span>
                                     </button>
                                 </li>
                             }
@@ -328,16 +328,16 @@ pub fn Compose(
             {move || error.get().map(|e| view! { <p class="gm-probe is-error" role="alert">{e}</p> })}
             <footer class="gm-compose__foot">
                 <button class="gm-btn" on:click=attach>
-                    <span class="gm-ico" inner_html=icons::svg("paperclip")></span>
+                    <span class="gm-ico" inner_html=icons::svg("attach_file")></span>
                     "Attach"
                 </button>
                 <span class="gm-compose__hint">"or drop files on the window"</span>
                 <button class="gm-icon-btn" aria-label="Delete draft" data-tip="Delete draft" on:click=move |_| discard()>
-                    <span class="gm-ico" inner_html=icons::svg("trash-2")></span>
+                    <span class="gm-ico" inner_html=icons::svg("delete")></span>
                 </button>
-                <button class="gm-btn gm-btn--primary" disabled=move || sending.get() on:click=move |_| send()>
+                <button class="gm-btn gm-btn--primary" data-tip="Send (Ctrl+Enter)" disabled=move || sending.get() on:click=move |_| send()>
+                    <span class="gm-ico" inner_html=icons::svg("send")></span>
                     {move || if sending.get() { "Sending…" } else { "Send" }}
-                    <kbd>"Ctrl Enter"</kbd>
                 </button>
             </footer>
         </section>

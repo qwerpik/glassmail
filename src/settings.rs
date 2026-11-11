@@ -172,7 +172,7 @@ pub fn SettingsSheet(
                     })
                     .collect_view()}
                 <button class="gm-accounts__add" aria-label="Add an account" data-tip="Add an account" on:click=add>
-                    <span class="gm-ico" inner_html=crate::icons::svg("plus")></span>
+                    <span class="gm-ico" inner_html=crate::icons::svg("add")></span>
                 </button>
             </div>
             <div class="gm-fields gm-fields--wide">
@@ -472,7 +472,7 @@ pub fn SettingsSheet(
 
     view! {
         <div class="gm-sheet-backdrop" on:click=move |_| cancel()></div>
-        <section class="gm-sheet gm-card gm-glass" role="dialog" aria-modal="true" aria-label="Settings">
+        <section class="gm-sheet gm-card" role="dialog" aria-modal="true" aria-label="Settings">
             <h2>"Settings"</h2>
             <nav class="gm-tabs" role="tablist">
                 {TABS

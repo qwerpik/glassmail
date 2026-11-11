@@ -35,7 +35,7 @@ fn frame_head(pictures: bool) -> String {
             r#"<meta name="color-scheme" content="light only">"#,
             r#"<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src {img}; style-src 'unsafe-inline'; font-src data:">"#,
             r#"<base target="_blank">"#,
-            r#"<style>html{{color-scheme:light only;background:transparent;color:#111}}body{{margin:0;padding:20px 28px 48px;font:15px/1.6 system-ui,sans-serif;overflow-wrap:anywhere}}img{{max-width:100%;height:auto}}a{{cursor:pointer}}</style>"#,
+            r#"<style>html{{color-scheme:light only;background:transparent;color:#111}}body{{margin:0;padding:16px 16px 32px;font:15px/1.6 system-ui,sans-serif;overflow-wrap:anywhere}}img{{max-width:100%;height:auto}}a{{cursor:pointer}}</style>"#,
         ),
         img = img
     )
@@ -48,13 +48,36 @@ fn icon(name: &'static str) -> impl IntoView {
     view! { <span class="gm-ico" inner_html=icons::svg(name)></span> }
 }
 
+/// A folder's icon in outline, and filled for when it's the current folder.
+fn nav_icon(name: &'static str) -> impl IntoView {
+    view! {
+        <span class="gm-ico gm-ico--line" inner_html=icons::svg(name)></span>
+        <span class="gm-ico gm-ico--fill" inner_html=icons::filled(name)></span>
+    }
+}
+
+/// The shapes an avatar can take (`--shape-*` in tokens.css).
+const SHAPES: [&str; 8] = ["circle", "cookie-4", "cookie-6", "cookie-7", "cookie-9", "cookie-12", "clover-4", "sunny"];
+
+/// A sender's initial in a shape and colour of their own, the same every time.
+pub fn avatar(name: &str) -> impl IntoView + use<> {
+    let key = name.trim().to_lowercase();
+    let hash = key.bytes().fold(0x811c9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x01000193));
+    let initial = key.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "?".into());
+    view! {
+        <span class="gm-avatar" aria-hidden="true" data-shape=SHAPES[hash as usize % SHAPES.len()] data-tone=(hash >> 8) % 3>
+            {initial}
+        </span>
+    }
+}
+
 fn folder_icon(name: &str) -> &'static str {
     match name {
         "Inbox" => "inbox",
         "Sent" => "send",
-        "Drafts" => "file-pen",
-        "Junk" => "octagon-alert",
-        "Trash" => "trash-2",
+        "Drafts" => "draft",
+        "Junk" => "report",
+        "Trash" => "delete",
         "Archive" => "archive",
         _ => "folder",
     }
@@ -69,7 +92,7 @@ pub fn App() -> impl IntoView {
     // Set when setup finishes in this window, so the mail view takes over.
     let set_up = RwSignal::new(false);
     let tour = RwSignal::new(None::<usize>);
-    let desktop_palette = Memo::new(move |_| desktop.get().and_then(Result::ok).is_some_and(|d| d.palette.is_some()));
+    let desktop_palette = Memo::new(move |_| desktop.get().and_then(Result::ok).is_some_and(|d| d.themed));
     // Wait briefly for the desktop's look, so the window doesn't flash the fallback colours.
     let shown = RwSignal::new(false);
     set_timeout(
@@ -100,9 +123,6 @@ pub fn App() -> impl IntoView {
     set_interval(move || desktop.refetch(), REFRESH);
 
     view! {
-        <div class="gm-backdrop" aria-hidden="true">
-            <div class="gm-backdrop__image"></div>
-        </div>
         {move || match setup.get() {
             _ if !shown.get() => ().into_any(),
             None => ().into_any(),
@@ -129,7 +149,7 @@ pub fn App() -> impl IntoView {
 fn problem(message: String) -> impl IntoView {
     view! {
         <div class="gm-onboard">
-            <section class="gm-card gm-glass" role="alert">
+            <section class="gm-card" role="alert">
                 <h2>"glassmail can’t start"</h2>
                 <p>{message}</p>
             </section>
@@ -175,7 +195,7 @@ struct Row {
     flagged: bool,
 }
 
-/// Height of a list row (`.gm-row` in glass.css); only rows in view are drawn.
+/// Height of a list row with its gap (`.gm-row` in material.css); only rows in view are drawn.
 const ROW: i32 = 104;
 /// Rows drawn above and below the visible ones, so fast scrolling stays filled.
 const OVERSCAN: i32 = 6;
@@ -716,83 +736,89 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
         rows.with(|r| (first..last).map(|i| (i as usize, r[i as usize].clone())).collect::<Vec<_>>())
     });
 
+    // The floating toolbar under the open message, with Reply beside it.
     let toolbar = move || {
         let here = move |name: &str| place.with(|p| p.folder == name);
         let unread = move || current.with(|c| c.as_ref().is_some_and(|r| r.unread));
         let flagged = move || current.with(|c| c.as_ref().is_some_and(|r| r.flagged));
         view! {
-            <div class="gm-actions gm-glass" role="toolbar" aria-label="Message actions">
-                <span class="gm-actions__start">{move || if here("Drafts") {
+            <div class="gm-dock">
+                <div class="gm-actions" role="toolbar" aria-label="Message actions">
+                    {move || (!here("Drafts")).then(|| view! {
+                        <button aria-label="Reply to all" data-tip=move || format!("Reply to all ({})", key(Action::ReplyAll)) on:click=move |_| answer("all")>
+                            {icon("reply_all")}
+                        </button>
+                        <button aria-label="Forward" data-tip=move || format!("Forward ({})", key(Action::Forward)) on:click=move |_| answer("forward")>
+                            {icon("forward")}
+                        </button>
+                        <span class="gm-actions__sep"></span>
+                    })}
+                    <button
+                        aria-label=move || if unread() { "Mark as read" } else { "Mark as unread" }
+                        data-tip=move || format!("{} ({})", if unread() { "Mark as read" } else { "Mark as unread" }, key(Action::Unread))
+                        on:click=move |_| toggle_unread()
+                    >
+                        {move || icon(if unread() { "mark_email_read" } else { "mark_email_unread" })}
+                    </button>
+                    <button
+                        aria-label="Flag"
+                        aria-pressed=move || flagged().to_string()
+                        data-tip=move || format!("{} ({})", if flagged() { "Remove flag" } else { "Flag" }, key(Action::Flag))
+                        on:click=move |_| toggle_flag()
+                    >
+                        <span class="gm-ico" inner_html=move || if flagged() { icons::filled("flag") } else { icons::svg("flag") }></span>
+                    </button>
+                    <span class="gm-actions__sep"></span>
+                    <button
+                        aria-label=move || if here("Archive") { "Move to Inbox" } else { "Archive" }
+                        data-tip=move || format!("{} ({})", if here("Archive") { "Move to Inbox" } else { "Archive" }, key(Action::Archive))
+                        on:click=move |_| archive()
+                    >
+                        {move || icon(if here("Archive") { "inbox" } else { "archive" })}
+                    </button>
+                    <button aria-label="Move to Trash" data-tip=move || format!("Move to Trash ({})", key(Action::Delete)) on:click=move |_| trash()>
+                        {icon("delete")}
+                    </button>
+                    <button aria-label="Move to a folder" data-tip=move || format!("Move to a folder ({})", key(Action::Move)) on:click=move |_| picker.set(true)>
+                        {icon("drive_file_move")}
+                    </button>
+                    <button
+                        aria-label=move || if here("Junk") { "Not junk" } else { "Junk" }
+                        data-tip=move || format!("{} ({})", if here("Junk") { "Not junk" } else { "Junk" }, key(Action::Junk))
+                        on:click=move |_| junk()
+                    >
+                        {move || icon(if here("Junk") { "inbox" } else { "report" })}
+                    </button>
+                    {move || (has_html.get() && dark.get()).then(|| view! {
+                        <span class="gm-actions__sep"></span>
+                        <button
+                            aria-label=move || if original_colors.get() { "Match the dark look" } else { "Show original colours" }
+                            data-tip=move || if original_colors.get() { "Match the dark look" } else { "Show original colours" }
+                            on:click=move |_| original_colors.update(|o| *o = !*o)
+                        >
+                            {move || icon(if original_colors.get() { "dark_mode" } else { "light_mode" })}
+                        </button>
+                    })}
+                </div>
+                {move || if here("Drafts") {
                     view! {
-                        <button aria-label="Carry on writing" data-tip=move || format!("Carry on writing ({})", key(Action::Compose)) on:click=move |_| write()>
-                            {icon("square-pen")}
+                        <button class="gm-fab" aria-label="Carry on writing" data-tip=move || format!("Carry on writing ({})", key(Action::Compose)) on:click=move |_| write()>
+                            {icon("edit")}
                         </button>
                     }
                     .into_any()
                 } else {
                     view! {
-                        <button aria-label="Reply" data-tip=move || format!("Reply ({})", key(Action::Reply)) on:click=move |_| answer("reply")>
+                        <button class="gm-fab" aria-label="Reply" data-tip=move || format!("Reply ({})", key(Action::Reply)) on:click=move |_| answer("reply")>
                             {icon("reply")}
-                        </button>
-                        <button aria-label="Reply to all" data-tip=move || format!("Reply to all ({})", key(Action::ReplyAll)) on:click=move |_| answer("all")>
-                            {icon("reply-all")}
-                        </button>
-                        <button aria-label="Forward" data-tip=move || format!("Forward ({})", key(Action::Forward)) on:click=move |_| answer("forward")>
-                            {icon("forward")}
                         </button>
                     }
                     .into_any()
-                }}</span>
-                <span class="gm-actions__space"></span>
-                <button
-                    aria-label=move || if unread() { "Mark as read" } else { "Mark as unread" }
-                    data-tip=move || format!("{} ({})", if unread() { "Mark as read" } else { "Mark as unread" }, key(Action::Unread))
-                    on:click=move |_| toggle_unread()
-                >
-                    {move || icon(if unread() { "mail-open" } else { "mail" })}
-                </button>
-                <button
-                    aria-label="Flag"
-                    aria-pressed=move || flagged().to_string()
-                    data-tip=move || format!("{} ({})", if flagged() { "Remove flag" } else { "Flag" }, key(Action::Flag))
-                    on:click=move |_| toggle_flag()
-                >
-                    {icon("flag")}
-                </button>
-                <span class="gm-actions__sep"></span>
-                <button
-                    aria-label=move || if here("Archive") { "Move to Inbox" } else { "Archive" }
-                    data-tip=move || format!("{} ({})", if here("Archive") { "Move to Inbox" } else { "Archive" }, key(Action::Archive))
-                    on:click=move |_| archive()
-                >
-                    {move || icon(if here("Archive") { "inbox" } else { "archive" })}
-                </button>
-                <button aria-label="Move to Trash" data-tip=move || format!("Move to Trash ({})", key(Action::Delete)) on:click=move |_| trash()>
-                    {icon("trash-2")}
-                </button>
-                <button aria-label="Move to a folder" data-tip=move || format!("Move to a folder ({})", key(Action::Move)) on:click=move |_| picker.set(true)>
-                    {icon("folder-input")}
-                </button>
-                <button
-                    aria-label=move || if here("Junk") { "Not junk" } else { "Junk" }
-                    data-tip=move || format!("{} ({})", if here("Junk") { "Not junk" } else { "Junk" }, key(Action::Junk))
-                    on:click=move |_| junk()
-                >
-                    {move || icon(if here("Junk") { "inbox" } else { "octagon-alert" })}
-                </button>
-                {move || (has_html.get() && dark.get()).then(|| view! {
-                    <span class="gm-actions__sep"></span>
-                    <button
-                        aria-label=move || if original_colors.get() { "Match the dark look" } else { "Show original colours" }
-                        data-tip=move || if original_colors.get() { "Match the dark look" } else { "Show original colours" }
-                        on:click=move |_| original_colors.update(|o| *o = !*o)
-                    >
-                        {move || icon(if original_colors.get() { "moon" } else { "sun" })}
-                    </button>
-                })}
+                }}
             </div>
         }
     };
+    let reading = Memo::new(move |_| current.with(Option::is_some));
 
     // The open row as cards: the whole conversation once it's loaded, else the one message.
     let cards = move || {
@@ -822,14 +848,14 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
 
     view! {
         <div class="gm-window">
-            <nav class="gm-sidebar gm-glass" aria-label="Folders">
+            <nav class="gm-sidebar" aria-label="Folders">
                 {move || (!accounts.with(Vec::is_empty)).then(|| view! {
-                    <button class="gm-folder gm-compose-button" data-tip=move || format!("New message ({})", key(Action::Compose)) on:click=move |_| write()>
-                        {icon("square-pen")}
-                        <span class="gm-folder__name">"New message"</span>
-                        <kbd>{move || key(Action::Compose)}</kbd>
+                    <button class="gm-fab gm-fab--extended gm-compose-button" aria-label="New message" data-tip=move || format!("New message ({})", key(Action::Compose)) on:click=move |_| write()>
+                        {icon("edit")}
+                        <span class="gm-fab__label">"New message"</span>
                     </button>
                 })}
+                <div class="gm-sidebar__folders">
                 {move || match mailboxes.get() {
                     None => ().into_any(),
                     Some(Err(e)) => view! { <p class="gm-sidebar__foot">{e}</p> }.into_any(),
@@ -851,7 +877,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                                             });
                                             view! {
                                                 <button class="gm-folder" aria-current=move || here.get().then_some("page") on:click=move |_| pick(account.clone(), name.clone())>
-                                                    {icon(folder_icon(&f.name))}
+                                                    {nav_icon(folder_icon(&f.name))}
                                                     <span class="gm-folder__name">{f.name}</span>
                                                     {(f.unread > 0).then(|| view! { <span class="gm-folder__count">{f.unread}</span> })}
                                                 </button>
@@ -864,6 +890,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                             .into_any()
                     }
                 }}
+                </div>
                 <div class="gm-sidebar__tools">
                     <button
                         class="gm-sidebar__foot"
@@ -871,11 +898,15 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                         data-tip=move || format!("Check for mail now ({})", key(Action::CheckMail))
                         on:click=move |_| spawn_local(api::check_mail())
                     >
-                        {icon("refresh-cw")}
+                        {move || if matches!(status.get(), Some(MailStatus::Checking)) {
+                            view! { <span class="gm-loader" aria-hidden="true"></span> }.into_any()
+                        } else {
+                            icon("refresh").into_any()
+                        }}
                         <span>{foot}</span>
                     </button>
                     <button
-                        class="gm-sidebar__settings"
+                        class="gm-icon-btn"
                         aria-label="Settings"
                         data-tip=move || format!("Settings ({})", key(Action::Settings))
                         on:click=move |_| run(Action::Settings)
@@ -891,7 +922,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                         <div class="gm-list-head__row">
                             <h1 class="gm-list-title">{move || place.with(|p| p.folder.clone())}</h1>
                             {move || emptiable().then(|| view! {
-                                <button class="gm-btn gm-btn--small" on:click=move |_| confirm_empty.set(true)>
+                                <button class="gm-btn gm-btn--tonal gm-btn--small" on:click=move |_| confirm_empty.set(true)>
                                     {move || format!("Empty {}", place.with(|p| p.folder.clone()))}
                                 </button>
                             })}
@@ -917,7 +948,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                         }
                     }>
                         {move || match messages.get() {
-                            None => view! { <p class="gm-empty">"Loading…"</p> }.into_any(),
+                            None => view! { <p class="gm-empty"><span class="gm-loader gm-loader--large" aria-hidden="true"></span>"Loading…"</p> }.into_any(),
                             Some((_, Err(e))) => view! { <p class="gm-empty">{e}</p> }.into_any(),
                             Some(_) if rows.with(Vec::is_empty) => {
                                 let text = if query.with(|q| q.trim().is_empty()) {
@@ -951,7 +982,6 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                             let subject = row.lead.subject.clone();
                             let no_subject = subject.is_none();
                             view! {
-                                {toolbar()}
                                 <header class="gm-reader__head">
                                     <h2 class="gm-reader__subject" class=("is-empty", no_subject)>
                                         {subject.unwrap_or_else(|| "No subject".into())}
@@ -969,6 +999,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                             .into_any()
                         }}
                     </article>
+                    {move || reading.get().then(toolbar)}
                     {move || compose.get().map(|d| view! {
                         <Compose start=d accounts=accounts.get_untracked() dropped on_close=compose_closed />
                     })}
@@ -991,7 +1022,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
             let n = all.with_untracked(Vec::len);
             view! {
                 <div class="gm-sheet-backdrop" on:click=move |_| confirm_empty.set(false)></div>
-                <section class="gm-confirm gm-card gm-glass" role="alertdialog" aria-modal="true" aria-label=format!("Empty {f}")>
+                <section class="gm-confirm gm-card" role="alertdialog" aria-modal="true" aria-label=format!("Empty {f}")>
                     <h2>{format!("Empty {f}?")}</h2>
                     <p>{format!("{} will be deleted for good. This can’t be undone.", count(n, "message"))}</p>
                     <div class="gm-card__actions">
@@ -1003,7 +1034,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
         })}
         {move || settings_open.get().then(|| view! { <SettingsSheet saved=settings open=settings_open theme tour /> })}
         {move || toast.get().map(|t| view! {
-            <div class="gm-toast gm-glass" role="status">
+            <div class="gm-toast" role="status">
                 <span>{t.text}</span>
                 {t.action.map(|a| match a {
                     ToastAction::Undo(_) => view! {
@@ -1087,6 +1118,7 @@ fn card(r: Reader, m: Summary, single: Signal<bool>, expanded: RwSignal<HashSet<
     view! {
         <section class="gm-msg" class=("is-open", move || is_open.get())>
             <button class="gm-msg__head" disabled=move || single.get() on:click=toggle>
+                {avatar(&m.from)}
                 <span class="gm-msg__from">{m.from}</span>
                 {elsewhere.map(|f| view! { <span class="gm-msg__folder">{f}</span> })}
                 {move || (!is_open.get()).then(|| view! { <span class="gm-msg__snippet">{snippet.clone()}</span> })}
@@ -1210,7 +1242,7 @@ fn message(r: Reader, m: Full, account: String, folder: String) -> impl IntoView
                         view! {
                             <li>
                                 <button class="gm-attachment" data-tip="Open" on:click=move |_| open_attachment(index)>
-                                    {icon("paperclip")}
+                                    {icon("attach_file")}
                                     <span>{a.name}</span>
                                     <span class="gm-attachments__size">{size(a.size)}</span>
                                 </button>
@@ -1228,7 +1260,7 @@ fn message(r: Reader, m: Full, account: String, folder: String) -> impl IntoView
             let id = id.clone();
             view! {
                 <div class="gm-pictures" role="status">
-                    {icon("image-off")}
+                    {icon("hide_image")}
                     <p>"Pictures from the internet are blocked, so the sender can’t tell when you open this."</p>
                     <button on:click=move |_| r.allowed.update(|a| a.push(id.clone()))>"Load pictures"</button>
                     {(!key.is_empty()).then(|| {
@@ -1289,7 +1321,7 @@ fn folder_picker(
     };
     view! {
         <div class="gm-sheet-backdrop" on:click=move |_| open.set(false)></div>
-        <section class="gm-picker gm-card gm-glass" role="dialog" aria-modal="true" aria-label="Move to a folder">
+        <section class="gm-picker gm-card" role="dialog" aria-modal="true" aria-label="Move to a folder">
             <h2>"Move to"</h2>
             <label class="gm-field">
                 <span>"Folder"</span>
@@ -1347,13 +1379,14 @@ fn row(i: usize, r: Row, selected: RwSignal<Option<String>>, open: impl Fn(&Row)
             style:top=format!("{}px", i as i32 * ROW)
             on:click=move |_| open(&r)
         >
+            {avatar(&m.from)}
             <span class="gm-row__from">
                 <span class="gm-row__name">{m.from}</span>
                 {(n > 1).then(|| view! { <span class="gm-row__count" title=label>{n}</span> })}
             </span>
             <span class="gm-row__date">
-                {m.attachment.then(|| view! { <span class="gm-row__mark" title="Has attachments">{icon("paperclip")}</span> })}
-                {flagged.then(|| view! { <span class="gm-row__flag" title="Flagged">{icon("flag")}</span> })}
+                {m.attachment.then(|| view! { <span class="gm-row__mark" title="Has attachments">{icon("attach_file")}</span> })}
+                {flagged.then(|| view! { <span class="gm-row__flag" title="Flagged"><span class="gm-ico" inner_html=icons::filled("flag")></span></span> })}
                 {m.date}
             </span>
             <span class="gm-row__subject" class=("is-empty", no_subject)>
@@ -1368,7 +1401,8 @@ fn empty_reader(keymap: Memo<Vec<(Action, String)>>) -> impl IntoView {
     let key = move |a: Action| keymap.with(|m| keys::show(&keys::key_of(m, a)));
     view! {
         <div class="gm-reader__empty">
-            <p>"Pick a message to read it"</p>
+            <span class="gm-hero" aria-hidden="true">{icon("inbox")}</span>
+            <p class="gm-reader__lead">"Pick a message to read it"</p>
             <p>
                 <kbd>{key(Action::Next)}</kbd>" and "<kbd>{key(Action::Previous)}</kbd>" move, "
                 <kbd>{key(Action::Compose)}</kbd>" writes, "<kbd>{key(Action::Reply)}</kbd>" replies, "
@@ -1450,63 +1484,26 @@ fn forget_old_picture_senders() {
     }
 }
 
-/// Puts the desktop's corners, gaps, font and wallpaper on the page, and its
-/// colours unless a fixed light or dark look was chosen. Returns whether the
-/// page is dark.
+/// Puts the desktop theme's Material colours on the page, light or dark as
+/// the theme (or the system) is unless a fixed look was chosen. Returns whether
+/// the page is dark. Without the desktop's answer tokens.css's colours stay.
 fn apply_look(d: Option<&Desktop>, theme: Theme) -> bool {
+    let dark = match theme {
+        Theme::Light => false,
+        Theme::Dark => true,
+        Theme::Desktop => d.and_then(|d| d.mode.as_deref()).map_or_else(prefers_dark, |m| m != "light"),
+    };
     let Some(root) = document().document_element().and_then(|e| e.dyn_into::<HtmlElement>().ok()) else {
-        return prefers_dark();
+        return dark;
     };
-    let style = HtmlElement::style(&root);
-    let set = |name: &str, value: &str| {
-        let _ = style.set_property(name, value);
-    };
+    let _ = root.set_attribute("data-theme", if dark { "dark" } else { "light" });
     if let Some(d) = d {
-        if let Some(r) = d.rounding {
-            set("--wm-radius", &format!("{r}px"));
-        }
-        if let Some(g) = d.gap {
-            set("--gap", &format!("{g}px"));
-        }
-        if let Some(font) = &d.font {
-            set("--font-desktop", &format!("\"{font}\", var(--font-sans)"));
-        }
-        if let Some(url) = &d.wallpaper {
-            set("--wallpaper", &format!("url(\"{url}\")"));
+        let style = HtmlElement::style(&root);
+        for (role, value) in if dark { &d.dark } else { &d.light } {
+            let _ = style.set_property(&format!("--{}", role.replace('_', "-")), value);
         }
     }
-    let palette = d.and_then(|d| d.palette.as_ref());
-    let colours = palette.into_iter().flatten().filter(|(k, _)| *k != "mode");
-    let var = |token: &str| format!("--{}", token.replace('_', "-"));
-    match (theme, palette) {
-        (Theme::Desktop, Some(p)) => {
-            for (token, value) in colours {
-                set(&var(token), value);
-            }
-            let dark = p.get("mode").is_none_or(|m| m != "light");
-            let _ = root.set_attribute("data-theme", if dark { "dark" } else { "light" });
-            dark
-        }
-        (fixed, _) => {
-            for (token, _) in colours {
-                let _ = style.remove_property(&var(token));
-            }
-            match fixed {
-                Theme::Light => {
-                    let _ = root.set_attribute("data-theme", "light");
-                    false
-                }
-                Theme::Dark => {
-                    let _ = root.set_attribute("data-theme", "dark");
-                    true
-                }
-                Theme::Desktop => {
-                    let _ = root.remove_attribute("data-theme");
-                    prefers_dark()
-                }
-            }
-        }
-    }
+    dark
 }
 
 fn prefers_dark() -> bool {
