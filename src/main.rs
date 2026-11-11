@@ -6,6 +6,7 @@ mod keys;
 mod onboarding;
 mod search;
 mod settings;
+mod suggest;
 mod tour;
 
 use app::App;

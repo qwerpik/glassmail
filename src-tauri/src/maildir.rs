@@ -110,6 +110,10 @@ struct Meta {
     /// In-Reply-To and References: the messages this one answers.
     parents: Vec<String>,
     attachment: bool,
+    /// Everyone it's from, to and copied to, as (name, address); None in a
+    /// cache from before v0.7, so those messages are read again once.
+    #[serde(default)]
+    people: Option<Vec<(String, String)>>,
 }
 
 /// Meta per message key, per folder directory.
@@ -331,8 +335,8 @@ fn metas(dir: &Path) -> Vec<(Entry, Meta)> {
     let mut changed = false;
     for e in entries {
         let meta = match slot.get(&e.key) {
-            Some(m) => m.clone(),
-            None => {
+            Some(m) if m.people.is_some() => m.clone(),
+            _ => {
                 let Some(m) = fs::read(&e.path).ok().and_then(|raw| parse_meta(&raw)) else { continue };
                 slot.insert(e.key.clone(), m.clone());
                 changed = true;
@@ -367,7 +371,75 @@ fn parse_meta(raw: &[u8]) -> Option<Meta> {
         message_id: msg.message_id().map(|id| id.trim().to_string()).filter(|id| !id.is_empty()),
         parents,
         attachment: msg.attachments().any(|p| p.attachment_name().is_some() && p.content_id().is_none()),
+        people: Some(
+            [msg.from(), msg.to(), msg.cc()]
+                .into_iter()
+                .flatten()
+                .flat_map(|list| list.iter())
+                .filter_map(|a| {
+                    let address = a.address()?.trim().to_string();
+                    let name = a.name().unwrap_or_default().trim().trim_matches('"').to_string();
+                    address.contains('@').then_some((name, address))
+                })
+                .collect(),
+        ),
     })
+}
+
+/// Someone you've had mail from or written to, for address suggestions.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Contact {
+    pub name: String,
+    pub address: String,
+}
+
+/// Everyone in the mail, people you've written to first, then by how often and
+/// how lately they turn up. Your own addresses and no-reply senders are left out.
+pub fn contacts(own: &[String]) -> Vec<Contact> {
+    struct Seen {
+        name: String,
+        named_at: i64,
+        score: u32,
+        last: i64,
+    }
+    let own: HashSet<String> = own.iter().map(|a| a.to_lowercase()).collect();
+    let mut seen: HashMap<String, Seen> = HashMap::new();
+    for source in sources() {
+        for (folder, dir) in folder_dirs(&source.root) {
+            if matches!(folder.as_str(), "Trash" | "Junk") {
+                continue;
+            }
+            // In Sent and Drafts the people are the ones you write to.
+            let written = matches!(folder.as_str(), "Sent" | "Drafts");
+            for (_, meta) in metas(&dir) {
+                for (i, (name, address)) in meta.people.iter().flatten().enumerate() {
+                    let key = address.to_lowercase();
+                    if own.contains(&key) || unanswerable(&key) || (written && i == 0) {
+                        continue;
+                    }
+                    let s = seen.entry(key).or_insert(Seen { name: String::new(), named_at: i64::MIN, score: 0, last: i64::MIN });
+                    s.score += if written { 5 } else { 1 };
+                    s.last = s.last.max(meta.timestamp);
+                    if !name.is_empty() && !name.eq_ignore_ascii_case(address) && meta.timestamp >= s.named_at {
+                        s.name = name.clone();
+                        s.named_at = meta.timestamp;
+                    }
+                }
+            }
+        }
+    }
+    save_cache();
+    let mut list: Vec<(String, Seen)> = seen.into_iter().collect();
+    list.sort_by(|(a, x), (b, y)| y.score.cmp(&x.score).then(y.last.cmp(&x.last)).then(a.cmp(b)));
+    list.into_iter().map(|(address, s)| Contact { name: s.name, address }).collect()
+}
+
+/// Addresses nobody can write back to.
+fn unanswerable(address: &str) -> bool {
+    let local = address.split('@').next().unwrap_or_default();
+    ["noreply", "no-reply", "no_reply", "donotreply", "do-not-reply", "mailer-daemon", "bounce", "notifications"]
+        .iter()
+        .any(|word| local.contains(word))
 }
 
 /// Message ids in a References or In-Reply-To header.
@@ -676,10 +748,14 @@ mod tests {
         for sub in ["cur", "new", "tmp", ".Sent/cur", ".Sent/new", ".Sent/tmp"] {
             fs::create_dir_all(root.join(sub)).unwrap();
         }
-        fs::write(root.join("new/1700000000.1_1.host"), "Message-ID: <a@x>\r\nSubject: hi\r\n\r\nbody").unwrap();
-        fs::write(root.join(".Sent/cur/1700000100.1_2.host:2,S"), "Message-ID: <b@x>\r\nIn-Reply-To: <a@x>\r\nSubject: Re: hi\r\n\r\nreply").unwrap();
-        fs::write(root.join("cur/1700000200.1_3.host:2,"), "Message-ID: <c@x>\r\nReferences: <a@x> <b@x>\r\nSubject: Re: hi\r\n\r\nagain").unwrap();
-        fs::write(root.join("cur/1700000300.1_4.host:2,"), "Message-ID: <d@x>\r\nSubject: other\r\n\r\nalone").unwrap();
+        fs::write(root.join("new/1700000000.1_1.host"), "From: Anna Nowak <anna@x.pl>\r\nTo: me@x.pl\r\nMessage-ID: <a@x>\r\nSubject: hi\r\n\r\nbody").unwrap();
+        fs::write(
+            root.join(".Sent/cur/1700000100.1_2.host:2,S"),
+            "From: me@x.pl\r\nTo: Bob <bob@y.com>, anna@x.pl\r\nMessage-ID: <b@x>\r\nIn-Reply-To: <a@x>\r\nSubject: Re: hi\r\n\r\nreply",
+        )
+        .unwrap();
+        fs::write(root.join("cur/1700000200.1_3.host:2,"), "From: anna@x.pl\r\nMessage-ID: <c@x>\r\nReferences: <a@x> <b@x>\r\nSubject: Re: hi\r\n\r\nagain").unwrap();
+        fs::write(root.join("cur/1700000300.1_4.host:2,"), "From: Shop <noreply@z.com>\r\nMessage-ID: <d@x>\r\nSubject: other\r\n\r\nalone").unwrap();
         // SAFETY: the only test that touches these variables.
         unsafe {
             std::env::set_var("GLASSMAIL_MAILDIR", &root);
@@ -692,6 +768,13 @@ mod tests {
         assert_ne!(thread("1700000000.1_1.host"), thread("1700000300.1_4.host"));
         let talk = conversation("", "Inbox", "1700000200.1_3.host").unwrap();
         assert_eq!(talk.iter().map(|m| m.folder.as_str()).collect::<Vec<_>>(), ["Inbox", "Sent", "Inbox"]);
+        // People written to come first; you and no-reply senders don't come at all; the latest name wins.
+        let people = contacts(&["Me@x.pl".into()]);
+        let pair = |c: &Contact| (c.name.clone(), c.address.clone());
+        assert_eq!(
+            people.iter().map(pair).collect::<Vec<_>>(),
+            [("Anna Nowak".to_string(), "anna@x.pl".to_string()), ("Bob".to_string(), "bob@y.com".to_string())]
+        );
 
         let id = "1700000000.1_1.host";
         let ids = [id.to_string()];

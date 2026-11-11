@@ -46,7 +46,7 @@ fn words(s: &str) -> impl Iterator<Item = &str> {
 }
 
 /// Lower case without diacritics, for the languages mail here arrives in.
-fn fold(s: &str) -> String {
+pub fn fold(s: &str) -> String {
     s.chars()
         .flat_map(char::to_lowercase)
         .map(|c| match c {

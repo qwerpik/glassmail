@@ -1040,6 +1040,41 @@ kbd {
   font: 400 16px/52px var(--font-sans);
 }
 .gm-compose__field select { cursor: pointer; }
+/* Address suggestions under To, Cc and Bcc. */
+.gm-compose__field { position: relative; }
+.gm-suggest {
+  position: absolute;
+  z-index: 6;
+  top: calc(100% + 4px);
+  left: 88px;
+  right: 16px;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  border-radius: var(--shape-xl);
+  background: var(--surface-container-high);
+  box-shadow: var(--elevation-2);
+  animation: gm-dialog-in var(--spring-fast-spatial-ms) var(--spring-fast-spatial);
+  transform-origin: top left;
+}
+.gm-suggest li {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  grid-template-rows: 20px 20px;
+  column-gap: 14px;
+  align-items: center;
+  padding: 8px 14px 8px 8px;
+  border-radius: var(--shape-l-up);
+  color: var(--on-surface);
+  cursor: pointer;
+  transition: background-color var(--spring-fast-effects-ms) var(--spring-fast-effects), border-radius var(--spring-fast-spatial-ms) var(--spring-fast-spatial);
+}
+.gm-suggest li[aria-selected="true"] { background-color: var(--primary-container); color: var(--on-primary-container); border-radius: var(--shape-xl); }
+.gm-suggest .gm-avatar { grid-row: span 2; width: 40px; height: 40px; font-size: 16px; }
+.gm-suggest li[aria-selected="true"] .gm-avatar::before { clip-path: var(--shape-sunny); rotate: 30deg; }
+.gm-suggest__name { font: 700 15px/20px var(--font-sans); font-variation-settings: "ROND" 60; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gm-suggest__address { font: 400 13px/20px var(--font-sans); color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gm-suggest li[aria-selected="true"] .gm-suggest__address { color: inherit; opacity: .8; }
 .gm-compose__field select option { background: var(--surface-container); }
 .gm-compose__field:focus-within { border-bottom-color: var(--primary); box-shadow: inset 0 -1px 0 var(--primary); }
 .gm-compose__field:focus-within > span { color: var(--primary); }

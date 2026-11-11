@@ -387,6 +387,16 @@ fn describe_files(paths: &[String]) -> Vec<FileInfo> {
         .collect()
 }
 
+/// People to suggest while typing an address, best first.
+#[tauri::command]
+async fn contacts() -> Result<Vec<maildir::Contact>, String> {
+    blocking(|| {
+        let own: Vec<String> = config::get().map(|c| c.accounts.iter().map(|a| a.address.clone()).collect()).unwrap_or_default();
+        Ok(maildir::contacts(&own))
+    })
+    .await
+}
+
 #[tauri::command]
 async fn desktop() -> Result<desktop::Desktop, String> {
     blocking(|| Ok(desktop::read())).await
@@ -520,6 +530,7 @@ pub fn run() {
             send_draft,
             pick_files,
             file_info,
+            contacts,
             desktop
         ])
         .run(tauri::generate_context!())

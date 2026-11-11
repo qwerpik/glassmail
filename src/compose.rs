@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use leptos::{ev, html, prelude::*, task::spawn_local};
 
-use crate::api::{self, Draft, FileInfo};
-use crate::icons;
+use crate::api::{self, Contact, Draft, FileInfo};
+use crate::{icons, suggest};
 
 /// How long after the last keystroke the draft is saved.
 const AUTOSAVE: Duration = Duration::from_millis(1500);
@@ -205,10 +205,21 @@ pub fn Compose(
         changed();
     };
 
+    // Address suggestions: who's in the mail, the field they show under, and the highlighted one.
+    let people = RwSignal::new(Vec::<Contact>::new());
+    spawn_local(async move { people.set(api::contacts().await) });
+    let suggesting = RwSignal::new(None::<&'static str>);
+    let picks = RwSignal::new(Vec::<Contact>::new());
+    let pick_at = RwSignal::new(0usize);
+
     let keys = window_event_listener(ev::keydown, move |e| match e.key().as_str() {
         "Escape" => {
             e.prevent_default();
-            close();
+            if suggesting.get_untracked().is_some() {
+                suggesting.set(None);
+            } else {
+                close();
+            }
         }
         "Enter" if e.ctrl_key() => {
             e.prevent_default();
@@ -232,6 +243,93 @@ pub fn Compose(
                     }
                 />
             </label>
+        }
+    };
+    // To, Cc or Bcc: suggests people as you type; arrows pick, Enter or Tab takes one.
+    let address = move |which: &'static str, get: fn(&Draft) -> String, set: fn(&mut Draft, String), node: NodeRef<html::Input>| {
+        let refresh = move |value: &str| {
+            let found = people.with_untracked(|p| suggest::matches(p, value));
+            pick_at.set(0);
+            suggesting.set((!found.is_empty()).then_some(which));
+            picks.set(found);
+        };
+        let take = move |c: Contact| {
+            let value = suggest::accept(&draft.with_untracked(get), &c);
+            if let Some(input) = node.get_untracked() {
+                input.set_value(&value);
+            }
+            draft.update(|d| set(d, value));
+            changed();
+            suggesting.set(None);
+        };
+        view! {
+            <input
+                node_ref=node
+                autocomplete="off"
+                spellcheck="false"
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded=move || (suggesting.get() == Some(which)).to_string()
+                prop:value=draft.with_untracked(get)
+                on:input=move |ev| {
+                    let value = event_target_value(&ev);
+                    refresh(&value);
+                    draft.update(|d| set(d, value));
+                    changed();
+                }
+                on:keydown=move |ev| {
+                    if suggesting.get_untracked() != Some(which) {
+                        return;
+                    }
+                    let n = picks.with_untracked(Vec::len).max(1);
+                    match ev.key().as_str() {
+                        "ArrowDown" => pick_at.update(|i| *i = (*i + 1) % n),
+                        "ArrowUp" => pick_at.update(|i| *i = (*i + n - 1) % n),
+                        "Enter" | "Tab" if !ev.ctrl_key() => {
+                            if let Some(c) = picks.with_untracked(|p| p.get(pick_at.get_untracked()).cloned()) {
+                                take(c);
+                            }
+                        }
+                        "Escape" => suggesting.set(None),
+                        _ => return,
+                    }
+                    ev.prevent_default();
+                    ev.stop_propagation();
+                }
+                on:blur=move |_| {
+                    if suggesting.get_untracked() == Some(which) {
+                        suggesting.set(None);
+                    }
+                }
+            />
+            {move || (suggesting.get() == Some(which)).then(|| view! {
+                <ul class="gm-suggest" role="listbox" aria-label="Suggestions">
+                    {move || picks
+                        .get()
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, c)| {
+                            let shown = if c.name.is_empty() { c.address.clone() } else { c.name.clone() };
+                            let address = c.address.clone();
+                            view! {
+                                <li
+                                    role="option"
+                                    aria-selected=move || (pick_at.get() == i).to_string()
+                                    on:mouseenter=move |_| pick_at.set(i)
+                                    on:mousedown=move |ev| {
+                                        ev.prevent_default();
+                                        take(c.clone());
+                                    }
+                                >
+                                    {crate::app::avatar(&shown)}
+                                    <span class="gm-suggest__name">{shown.clone()}</span>
+                                    <span class="gm-suggest__address">{address}</span>
+                                </li>
+                            }
+                        })
+                        .collect_view()}
+                </ul>
+            })}
         }
     };
     let several = accounts.len() > 1;
@@ -271,23 +369,20 @@ pub fn Compose(
                 </label>
                 <label class="gm-compose__field">
                     <span>"To"</span>
-                    <input
-                        node_ref=to_box
-                        autocomplete="off"
-                        spellcheck="false"
-                        prop:value=draft.with_untracked(|d| d.to.clone())
-                        on:input=move |ev| {
-                            draft.update(|d| d.to = event_target_value(&ev));
-                            changed();
-                        }
-                    />
+                    {address("to", |d| d.to.clone(), |d, v| d.to = v, to_box)}
                     {move || (!copies.get()).then(|| view! {
                         <button class="gm-link gm-compose__more" on:click=move |_| copies.set(true)>"Cc and Bcc"</button>
                     })}
                 </label>
                 {move || copies.get().then(|| view! {
-                    {field("Cc", |d| d.cc.clone(), |d, v| d.cc = v)}
-                    {field("Bcc", |d| d.bcc.clone(), |d, v| d.bcc = v)}
+                    <label class="gm-compose__field">
+                        <span>"Cc"</span>
+                        {address("cc", |d| d.cc.clone(), |d, v| d.cc = v, NodeRef::new())}
+                    </label>
+                    <label class="gm-compose__field">
+                        <span>"Bcc"</span>
+                        {address("bcc", |d| d.bcc.clone(), |d, v| d.bcc = v, NodeRef::new())}
+                    </label>
                 })}
                 {field("Subject", |d| d.subject.clone(), |d, v| d.subject = v)}
             </div>

@@ -89,7 +89,7 @@ The liquid-glass look is replaced (glass's own items under Design polish are dro
 
 ## v0.7 — Next
 
-- [ ] Address suggestions from mail you've had, while typing To
+- [x] Address suggestions while typing To, Cc or Bcc: people you've written to first, then by how often and how lately they turn up; no-reply senders and your own addresses left out; arrows pick, Enter or Tab takes one
 - [ ] Search across all folders (`in:all`)
 - [ ] HTML replies that keep the formatting of the quote
 - [ ] Unified Inbox for all accounts

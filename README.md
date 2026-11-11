@@ -33,7 +33,7 @@ Over POP3, mail stays on the server for `keep_days` (default 14) after glassmail
 | `z` | undo the last move | `R` | check for mail now |
 | `,` | Settings | `?` | the tour |
 
-While writing, Ctrl+Enter sends and Esc closes, keeping the draft in Drafts.
+While writing, Ctrl+Enter sends and Esc closes, keeping the draft in Drafts. To, Cc and Bcc suggest people from your mail as you type (people you've written to first); ↑/↓ pick and Enter or Tab takes one.
 
 Search takes words (the start of a word is enough, accents don't matter) and these filters: `from:anna`, `to:`, `subject:`, `has:attachment`, `is:unread`, `is:flagged`, `after:2026-10`, `before:2026-10-15`.
 

@@ -524,6 +524,18 @@ pub async fn file_info(paths: Vec<String>) -> Vec<FileInfo> {
     call("file_info", PathsArgs { paths: &paths }).await.unwrap_or_default()
 }
 
+/// Someone to suggest while typing an address.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Contact {
+    pub name: String,
+    pub address: String,
+}
+
+/// Everyone in the mail, people you've written to first.
+pub async fn contacts() -> Vec<Contact> {
+    call("contacts", NoArgs {}).await.unwrap_or_default()
+}
+
 pub async fn reveal(path: String) -> Result<(), String> {
     call("reveal", PathArgs { path: &path }).await
 }
