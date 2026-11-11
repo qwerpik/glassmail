@@ -152,7 +152,12 @@ pub fn Onboarding(
         view! {
             <span class="gm-logo" aria-hidden="true" inner_html=crate::icons::svg("inbox")></span>
             <h1 class="gm-wordmark">"glassmail"</h1>
-            <p>"Mail in your desktop theme’s colours. Three short steps: your account, your old mail, and the look."</p>
+            <div class="gm-chips" aria-hidden="true">
+                <span class="gm-chip" data-hue="0"><span class="gm-ico" inner_html=crate::icons::svg("inbox")></span>"POP3 and IMAP"</span>
+                <span class="gm-chip" data-hue="5"><span class="gm-ico" inner_html=crate::icons::svg("palette")></span>"Your theme’s colours"</span>
+                <span class="gm-chip" data-hue="1"><span class="gm-ico" inner_html=crate::icons::svg("bolt")></span>"Search everything"</span>
+            </div>
+            <p>"Three short steps: your account, your old mail, and the look."</p>
             <div class="gm-card__actions">
                 <button class="gm-btn gm-btn--primary" on:click=move |_| step.set(Step::Account)>"Get started"</button>
             </div>
@@ -435,6 +440,7 @@ pub fn Onboarding(
 
     view! {
         <div class="gm-onboard">
+            <div class="gm-blobs" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
             <section class="gm-card" aria-live="polite">
                 {move || match step.get() {
                     Step::Welcome => welcome().into_any(),

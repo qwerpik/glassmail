@@ -1,6 +1,6 @@
 //! Search as you type. Every word typed must start a word in the sender,
 //! subject or preview; case and diacritics don't matter ("zolc" finds
-//! "żółć"). Sender hits rank above subject hits, subject above preview, and
+//! "żółć"). `is:unread`, `is:flagged` and `has:attachment` narrow it at once. Sender hits rank above subject hits, subject above preview, and
 //! messages with the same rank stay newest first.
 
 use crate::api::Summary;
@@ -9,14 +9,20 @@ const SENDER: u32 = 3;
 const SUBJECT: u32 = 2;
 const PREVIEW: u32 = 1;
 
+/// The filters the quick search understands; the index knows the rest.
+pub const FLAGS: [&str; 3] = ["is:unread", "is:flagged", "has:attachment"];
+
 pub fn filter(list: &[Summary], query: &str) -> Vec<Summary> {
-    let query = fold(query);
+    let has = |flag: &str| query.split_whitespace().any(|t| t.eq_ignore_ascii_case(flag));
+    let (unread, flagged, attachment) = (has(FLAGS[0]), has(FLAGS[1]), has(FLAGS[2]));
+    let rest: Vec<&str> = query.split_whitespace().filter(|t| !FLAGS.iter().any(|f| t.eq_ignore_ascii_case(f))).collect();
+    let query = fold(&rest.join(" "));
     let terms: Vec<&str> = words(&query).collect();
+    let list = list.iter().filter(|m| (!unread || m.unread) && (!flagged || m.flagged) && (!attachment || m.attachment));
     if terms.is_empty() {
-        return list.to_vec();
+        return list.cloned().collect();
     }
     let mut hits: Vec<(u32, &Summary)> = list
-        .iter()
         .filter_map(|m| {
             let fields = [
                 (fold(&m.from), SENDER),

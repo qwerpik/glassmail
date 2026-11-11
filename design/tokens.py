@@ -33,14 +33,23 @@ def spring(damping, stiffness, points=48):
     return curve, round(settle * 1000 / 10) * 10
 
 
-def shape(lobes, depth, turn=0.0, n=72):
-    """A circle with `lobes` rounded bumps `depth` deep, as a polygon in percent."""
-    pts = []
-    for i in range(n):
-        a = 2 * math.pi * i / n - math.pi / 2
-        r = 1 - depth * (1 - math.cos(lobes * (a + math.pi / 2) + turn)) / 2 if lobes else 1
-        pts.append(f"{50 + 50 * r * math.cos(a):.1f}% {50 + 50 * r * math.sin(a):.1f}%")
+def polar(radius, n=144):
+    """A closed shape from a radius function of the angle, scaled to fill its box, as a polygon in percent."""
+    angles = [2 * math.pi * i / n - math.pi / 2 for i in range(n)]
+    rs = [radius(a + math.pi / 2) for a in angles]
+    top = max(rs)
+    pts = [f"{50 + 50 * r / top * math.cos(a):.1f}% {50 + 50 * r / top * math.sin(a):.1f}%" for a, r in zip(angles, rs)]
     return "polygon(" + ", ".join(pts) + ")"
+
+
+def shape(lobes, depth, turn=0.0):
+    """A circle with `lobes` rounded bumps `depth` deep."""
+    return polar(lambda a: 1 - depth * (1 - math.cos(lobes * a + turn)) / 2 if lobes else 1)
+
+
+def blob(*waves):
+    """An organic blob: a circle with a few slow waves (count, depth, phase) on its edge."""
+    return polar(lambda a: 1 + sum(d * math.cos(k * a + p) for k, d, p in waves))
 
 
 SHAPES = {
@@ -52,6 +61,12 @@ SHAPES = {
     "cookie-12": shape(12, 0.07),
     "clover-4": shape(4, 0.34),
     "sunny": shape(8, 0.14),
+    "flower": shape(8, 0.3),
+    "burst": shape(12, 0.2),
+    "pentagon": shape(5, 0.14, math.pi),
+    "blob-1": blob((2, 0.12, 0.3), (3, 0.08, 1.9), (5, 0.03, 0.7)),
+    "blob-2": blob((2, 0.1, 2.1), (3, 0.1, 0.4), (4, 0.04, 2.8)),
+    "blob-3": blob((3, 0.14, 1.2), (2, 0.06, 2.6), (6, 0.025, 0.2)),
 }
 
 SPRINGS = {
@@ -75,6 +90,9 @@ for name, poly in SHAPES.items():
     root.append(f"--shape-{name}: {poly}")
 root += [
     '--font-sans: "Google Sans Flex", "Google Sans", Roboto, system-ui, sans-serif',
+    # Headlines: heavy, wide and round, the Expressive voice.
+    '--display-weight: 800',
+    '--display-stretch: 118%',
     '--font-mono: ui-monospace, monospace',
     "--elevation-1: 0 1px 2px rgb(0 0 0 / .3), 0 1px 3px 1px rgb(0 0 0 / .15)",
     "--elevation-2: 0 1px 2px rgb(0 0 0 / .3), 0 2px 6px 2px rgb(0 0 0 / .15)",
@@ -86,5 +104,5 @@ for subset, rng in [
     ("latin-ext", "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF"),
 ]:
     out.append(f"@font-face {{ font-family: 'Google Sans Flex'; src: url('public/fonts/GoogleSansFlex-{subset}.woff2') format('woff2'); "
-               f"font-weight: 1 1000; font-style: normal; font-display: block; unicode-range: {rng}; }}")
+               f"font-weight: 1 1000; font-stretch: 25% 151%; font-style: normal; font-display: block; unicode-range: {rng}; }}")
 print("\n".join(out))

@@ -5,8 +5,11 @@
 use std::{collections::BTreeMap, fs};
 
 use material_colors::{
+    blend::harmonize,
     color::Rgb,
     dynamic_color::{SpecVersion, Variant},
+    hct::Hct,
+    palette::TonalPalette,
     scheme::Scheme,
     theme::{ColorGroup, CustomColor, CustomColorGroup, ThemeBuilder},
 };
@@ -17,6 +20,9 @@ const OMARCHY_THEME: &str = ".local/state/omarchy/current/theme/colors.toml";
 const SEED: u32 = 0x08655a;
 /// The flag's colour before it's harmonised with the seed.
 const FLAG: u32 = 0xe0a030;
+/// The extra colours for senders and folders, harmonised with the seed:
+/// blue, amber, green, orange, rose, pink, violet, teal (`--hue-0` … `--hue-7`).
+const HUES: [u32; 8] = [0x4a8ff0, 0xf2c230, 0x3dba6f, 0xf08a3c, 0xe94f64, 0xe66ac0, 0x9a6cf0, 0x20b2aa];
 
 #[derive(Serialize)]
 pub struct Desktop {
@@ -62,10 +68,10 @@ fn css(c: Rgb) -> String {
     format!("#{:02x}{:02x}{:02x}", c.red, c.green, c.blue)
 }
 
-/// Light and dark roles from one seed. The Content variant keeps the seed
-/// itself as the primary container, so a theme's accent stays recognisable.
+/// Light and dark roles from one seed. The Expressive variant turns the
+/// secondary and tertiary hues away from the seed, for three colours instead of one.
 fn schemes(seed: Rgb, flag: Rgb) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
-    let theme = ThemeBuilder::with_source(seed).variant(Variant::Content).spec_version(SpecVersion::Spec2025).build();
+    let theme = ThemeBuilder::with_source(seed).variant(Variant::Expressive).spec_version(SpecVersion::Spec2025).build();
     let flag = CustomColorGroup::new(seed, CustomColor { value: flag, blend: true });
     let roles = |s: &Scheme, group: &ColorGroup| {
         [
@@ -110,7 +116,16 @@ fn schemes(seed: Rgb, flag: Rgb) -> (BTreeMap<String, String>, BTreeMap<String, 
         .map(|(k, v)| (k.to_string(), css(v)))
         .collect::<BTreeMap<_, _>>()
     };
-    (roles(&theme.schemes.light, &flag.light), roles(&theme.schemes.dark, &flag.dark))
+    let (mut light, mut dark) = (roles(&theme.schemes.light, &flag.light), roles(&theme.schemes.dark, &flag.dark));
+    // Pastel shapes with deep ink on them, in both modes.
+    for (i, hue) in HUES.into_iter().enumerate() {
+        let tones = TonalPalette::of(Hct::new(harmonize(Rgb::from_u32(hue), seed)).get_hue(), 48.0);
+        light.insert(format!("hue_{i}"), css(tones.tone(88)));
+        light.insert(format!("on_hue_{i}"), css(tones.tone(10)));
+        dark.insert(format!("hue_{i}"), css(tones.tone(80)));
+        dark.insert(format!("on_hue_{i}"), css(tones.tone(10)));
+    }
+    (light, dark)
 }
 
 #[cfg(test)]
@@ -141,7 +156,7 @@ yellow = "#e0af68""##;
         let d = from_theme(Some(TOKYO_NIGHT));
         assert!(d.themed);
         assert_eq!(d.mode.as_deref(), Some("dark"));
-        assert_eq!(d.dark["primary_container"], "#7aa2f7");
+        assert_eq!(d.dark.len(), d.light.len());
         for scheme in [&d.light, &d.dark] {
             for (fg, bg, min) in [
                 ("on_surface", "surface", 7.0),
@@ -151,6 +166,10 @@ yellow = "#e0af68""##;
                 ("on_secondary_container", "secondary_container", 4.5),
                 ("inverse_on_surface", "inverse_surface", 4.5),
                 ("on_flag_container", "flag_container", 4.5),
+                ("on_hue_0", "hue_0", 7.0),
+                ("on_hue_1", "hue_1", 7.0),
+                ("on_hue_4", "hue_4", 7.0),
+                ("on_hue_6", "hue_6", 7.0),
             ] {
                 let c = contrast(&scheme[fg], &scheme[bg]);
                 assert!(c >= min, "{fg} on {bg} is {c:.2}");

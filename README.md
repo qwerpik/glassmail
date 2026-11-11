@@ -6,9 +6,9 @@ A mail client in Material 3 Expressive. Written in Rust: [Tauri 2](https://tauri
 
 ## Material 3 Expressive, in your theme's colours
 
-glassmail follows [Material 3 Expressive](https://m3.material.io): tonal surfaces, a navigation rail that folds to icons in narrower windows, rounded panes, a floating toolbar with Reply beside it, Google Sans Flex, Material Symbols, shape-morphing avatars and loading indicator, and spring motion (reduced when the system asks).
+glassmail goes all in on [Material 3 Expressive](https://m3.material.io): heavy, wide, round headlines (Google Sans Flex), every folder and sender in a colour and shape of its own, the open message wearing its sender's colour like a cover, filter chips for unread, flagged and attachments, a vivid floating toolbar with Reply beside it, a navigation rail that folds to icons in narrower windows, shapes that morph and turn, a wavy progress line while mail is checked, and spring motion (reduced when the system asks).
 
-Its colours are Material dynamic colour. On [Omarchy](https://omarchy.org) the current theme's accent is the seed, so the whole scheme follows when you switch themes, light or dark as the theme is. Elsewhere it uses its own sea-green seed and the system's light or dark. Setup and Settings also offer always light or always dark, in the same colours. The scheme comes from [`material-colors`](https://crates.io/crates/material-colors) (a port of Google's material-color-utilities), so contrast is the Material spec's.
+Its colours are Material dynamic colour in the Expressive variant, which turns the secondary and tertiary hues away from the seed, plus eight pastel hues harmonised with it. On [Omarchy](https://omarchy.org) the current theme's accent is the seed, so the whole scheme follows when you switch themes, light or dark as the theme is. Elsewhere it uses its own sea-green seed and the system's light or dark. Setup and Settings also offer always light or always dark, in the same colours. The scheme comes from [`material-colors`](https://crates.io/crates/material-colors) (a port of Google's material-color-utilities), so contrast is the Material spec's.
 
 ## Where things live
 

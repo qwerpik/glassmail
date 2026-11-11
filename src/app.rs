@@ -57,17 +57,51 @@ fn nav_icon(name: &'static str) -> impl IntoView {
 }
 
 /// The shapes an avatar can take (`--shape-*` in tokens.css).
-const SHAPES: [&str; 8] = ["circle", "cookie-4", "cookie-6", "cookie-7", "cookie-9", "cookie-12", "clover-4", "sunny"];
+const SHAPES: [&str; 9] = ["circle", "cookie-4", "cookie-6", "cookie-7", "cookie-9", "cookie-12", "clover-4", "sunny", "pentagon"];
+/// How many hues there are (`--hue-0` …).
+const HUES: u32 = 8;
+
+/// FNV-1a, then mixed, so short names still spread over every hue and shape.
+fn name_hash(name: &str) -> u32 {
+    let h = name.trim().to_lowercase().bytes().fold(0x811c9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x01000193));
+    (h ^ (h >> 16)).wrapping_mul(0x045d9f3b)
+}
+
+/// A sender's own hue: their avatar's, and the open message's cover.
+pub fn tone(name: &str) -> u32 {
+    (name_hash(name) >> 29) % HUES
+}
 
 /// A sender's initial in a shape and colour of their own, the same every time.
 pub fn avatar(name: &str) -> impl IntoView + use<> {
-    let key = name.trim().to_lowercase();
-    let hash = key.bytes().fold(0x811c9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x01000193));
-    let initial = key.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "?".into());
+    let shape = SHAPES[(name_hash(name) >> 12) as usize % SHAPES.len()];
+    let initial = name.trim().chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "?".into());
     view! {
-        <span class="gm-avatar" aria-hidden="true" data-shape=SHAPES[hash as usize % SHAPES.len()] data-tone=(hash >> 8) % 3>
+        <span class="gm-avatar" aria-hidden="true" data-shape=shape data-tone=tone(name)>
             {initial}
         </span>
+    }
+}
+
+/// Each folder's colour in the rail: Inbox blue, Drafts amber, Sent green,
+/// Archive orange, Trash rose, Junk pink, the rest violet.
+fn folder_hue(name: &str) -> u32 {
+    match name {
+        "Inbox" => 0,
+        "Drafts" => 1,
+        "Sent" => 2,
+        "Archive" => 3,
+        "Trash" => 4,
+        "Junk" => 5,
+        _ => 6,
+    }
+}
+
+fn greeting() -> &'static str {
+    match js_sys::Date::new_0().get_hours() {
+        5..=11 => "Good morning",
+        12..=17 => "Good afternoon",
+        _ => "Good evening",
     }
 }
 
@@ -871,13 +905,14 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                                         .into_iter()
                                         .map(|f| {
                                             let (account, name) = (account.clone(), f.name.clone());
+                                            let hue = folder_hue(&f.name);
                                             let here = Memo::new({
                                                 let (account, name) = (account.clone(), name.clone());
                                                 move |_| place.with(|p| p.account == account && p.folder == name)
                                             });
                                             view! {
-                                                <button class="gm-folder" aria-current=move || here.get().then_some("page") on:click=move |_| pick(account.clone(), name.clone())>
-                                                    {nav_icon(folder_icon(&f.name))}
+                                                <button class="gm-folder" data-hue=hue aria-current=move || here.get().then_some("page") on:click=move |_| pick(account.clone(), name.clone())>
+                                                    <span class="gm-folder__icon">{nav_icon(folder_icon(&f.name))}</span>
                                                     <span class="gm-folder__name">{f.name}</span>
                                                     {(f.unread > 0).then(|| view! { <span class="gm-folder__count">{f.unread}</span> })}
                                                 </button>
@@ -919,6 +954,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
             <main class="gm-content">
                 <section class="gm-list-pane" aria-label="Messages">
                     <header class="gm-list-head">
+                        {move || place.with(|p| p.folder == "Inbox").then(|| view! { <p class="gm-greeting">{greeting()}</p> })}
                         <div class="gm-list-head__row">
                             <h1 class="gm-list-title">{move || place.with(|p| p.folder.clone())}</h1>
                             {move || emptiable().then(|| view! {
@@ -928,6 +964,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                             })}
                         </div>
                         <p class="gm-list-sub">{subtitle}</p>
+                        {move || matches!(status.get(), Some(MailStatus::Checking)).then(|| view! { <div class="gm-wave" role="progressbar" aria-label="Checking for mail"></div> })}
                         <label class="gm-search">
                             {icon("search")}
                             <input
@@ -941,6 +978,34 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                             />
                             <kbd>{move || key(Action::Search)}</kbd>
                         </label>
+                        <div class="gm-chips" role="group" aria-label="Show only">
+                            {[(search::FLAGS[0], "Unread", "mark_email_unread", 0), (search::FLAGS[1], "Flagged", "flag", 1), (search::FLAGS[2], "Attachments", "attach_file", 6)]
+                                .into_iter()
+                                .map(|(flag, label, glyph, hue)| {
+                                    let on = move || query.with(|q| q.split_whitespace().any(|t| t.eq_ignore_ascii_case(flag)));
+                                    view! {
+                                        <button
+                                            class="gm-chip"
+                                            data-hue=hue
+                                            aria-pressed=move || on().to_string()
+                                            on:click=move |_| {
+                                                let was = on();
+                                                query.update(|q| {
+                                                    let mut words: Vec<&str> = q.split_whitespace().filter(|t| !t.eq_ignore_ascii_case(flag)).collect();
+                                                    if !was {
+                                                        words.push(flag);
+                                                    }
+                                                    *q = words.join(" ");
+                                                });
+                                            }
+                                        >
+                                            {icon(glyph)}
+                                            {label}
+                                        </button>
+                                    }
+                                })
+                                .collect_view()}
+                        </div>
                     </header>
                     <div class="gm-list" node_ref=list_box role="listbox" aria-label="Messages" on:scroll=move |_| {
                         if let Some(el) = list_box.get_untracked() {
@@ -981,8 +1046,9 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                             let Some(row) = current.get() else { return ().into_any() };
                             let subject = row.lead.subject.clone();
                             let no_subject = subject.is_none();
+                            let sender = row.lead.from.clone();
                             view! {
-                                <header class="gm-reader__head">
+                                <header class="gm-reader__head" data-tone=tone(&sender)>
                                     <h2 class="gm-reader__subject" class=("is-empty", no_subject)>
                                         {subject.unwrap_or_else(|| "No subject".into())}
                                     </h2>
@@ -1200,6 +1266,7 @@ fn message(r: Reader, m: Full, account: String, folder: String) -> impl IntoView
             view! {
                 <iframe
                     class="gm-reader__frame"
+                    class=("is-dark", move || r.dark.get() && !r.original_colors.get())
                     sandbox="allow-same-origin"
                     title="Message body"
                     srcdoc=move || {
@@ -1401,7 +1468,7 @@ fn empty_reader(keymap: Memo<Vec<(Action, String)>>) -> impl IntoView {
     let key = move |a: Action| keymap.with(|m| keys::show(&keys::key_of(m, a)));
     view! {
         <div class="gm-reader__empty">
-            <span class="gm-hero" aria-hidden="true">{icon("inbox")}</span>
+            <div class="gm-shapes" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
             <p class="gm-reader__lead">"Pick a message to read it"</p>
             <p>
                 <kbd>{key(Action::Next)}</kbd>" and "<kbd>{key(Action::Previous)}</kbd>" move, "

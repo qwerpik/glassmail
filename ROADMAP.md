@@ -84,6 +84,8 @@ The liquid-glass look is replaced (glass's own items under Design polish are dro
 - [x] Floating toolbar with a Reply FAB; split buttons for attachments; snackbar; plain tooltips
 - [x] Dialogs, primary tabs, outlined text fields, switches, radio cards in connected groups
 - [x] State layers, shapes that change when pressed, Expressive spring motion, a morphing loading indicator
+- [x] HTML mail on a rounded paper card (white, or inverted white in the dark look)
+- [x] Louder pass: Expressive scheme variant, eight harmonised hues for senders and folders, heavy wide round headlines, the open message's cover in its sender's colour, filter chips, a wavy progress line, shape art in the empty reading pane and blobs on the first run
 
 ## v0.7 — Next
 
@@ -94,7 +96,7 @@ The liquid-glass look is replaced (glass's own items under Design polish are dro
 
 ## Design polish (alongside)
 
-- [x] App icon in the sea-glass style (`design/icon.svg`)
+- [x] App icon in Material 3 Expressive: a cookie-shaped envelope with a sun badge (`design/icon.py` writes `design/icon.svg`)
 - [ ] Refraction on the action bar (WebGL), the "liquid" part of liquid glass
 - [ ] Optional see-through window with compositor blur (Hyprland, KDE, GNOME)
 - [x] Theme follows the desktop (Omarchy colours, light or dark per theme)
