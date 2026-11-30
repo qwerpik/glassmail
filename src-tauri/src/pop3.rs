@@ -7,14 +7,12 @@ use std::{
     time::Duration,
 };
 
-use native_tls::{TlsConnector, TlsStream};
-
-use crate::config::Security;
+use crate::{config::Security, tls};
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 
 pub struct Pop3 {
-    stream: BufReader<TlsStream<TcpStream>>,
+    stream: BufReader<tls::Stream>,
 }
 
 impl Pop3 {
@@ -37,11 +35,7 @@ impl Pop3 {
                 plain.into_inner()
             }
         };
-        let tls = TlsConnector::new()
-            .map_err(|e| e.to_string())?
-            .connect(host, tcp)
-            .map_err(|e| format!("Secure connection to {host} failed: {e}"))?;
-        let mut pop = Pop3 { stream: BufReader::new(tls) };
+        let mut pop = Pop3 { stream: BufReader::new(tls::connect(host, tcp)?) };
         if security == Security::Tls {
             expect_ok(&mut pop.stream)?;
         }
@@ -96,6 +90,7 @@ impl Pop3 {
 
     fn command(&mut self, line: &str) -> Result<String, String> {
         self.stream.get_mut().write_all(format!("{line}\r\n").as_bytes()).map_err(io)?;
+        self.stream.get_mut().flush().map_err(io)?;
         expect_ok(&mut self.stream)
     }
 

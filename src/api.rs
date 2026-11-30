@@ -486,7 +486,13 @@ pub async fn open_attachment(account: String, folder: String, id: String, index:
 }
 
 /// Saves to Downloads; returns where.
-pub async fn save_attachment(account: String, folder: String, id: String, index: usize) -> Result<String, String> {
+#[derive(Deserialize)]
+pub struct SavedAttachment {
+    pub name: String,
+    pub download_path: Option<String>,
+}
+
+pub async fn save_attachment(account: String, folder: String, id: String, index: usize) -> Result<Option<SavedAttachment>, String> {
     call("save_attachment", AttachmentArgs { account: &account, folder: &folder, id: &id, index }).await
 }
 

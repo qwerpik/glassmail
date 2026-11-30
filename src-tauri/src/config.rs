@@ -11,6 +11,29 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(mobile)]
+struct AppDirs {
+    config: PathBuf,
+    data: PathBuf,
+    cache: PathBuf,
+}
+
+#[cfg(mobile)]
+static APP_DIRS: std::sync::OnceLock<AppDirs> = std::sync::OnceLock::new();
+
+#[cfg(mobile)]
+pub fn init_dirs(app: &tauri::AppHandle) -> tauri::Result<()> {
+    use tauri::Manager;
+
+    let path = app.path();
+    let _ = APP_DIRS.set(AppDirs {
+        config: path.app_config_dir()?,
+        data: path.app_data_dir()?,
+        cache: path.app_cache_dir()?,
+    });
+    Ok(())
+}
+
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Config {
     /// The accounts glassmail fetches mail for, in sidebar order.
@@ -213,13 +236,30 @@ fn default_smtp_security() -> Security {
 pub fn config_dir() -> PathBuf {
     std::env::var_os("GLASSMAIL_CONFIG_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| dirs::config_dir().unwrap_or_default().join("glassmail"))
+        .unwrap_or_else(|| {
+            #[cfg(mobile)]
+            return APP_DIRS.get().expect("app directories initialized").config.clone();
+            #[cfg(not(mobile))]
+            dirs::config_dir().unwrap_or_default().join("glassmail")
+        })
 }
 
 pub fn data_dir() -> PathBuf {
     std::env::var_os("GLASSMAIL_DATA_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| dirs::data_dir().unwrap_or_default().join("glassmail"))
+        .unwrap_or_else(|| {
+            #[cfg(mobile)]
+            return APP_DIRS.get().expect("app directories initialized").data.clone();
+            #[cfg(not(mobile))]
+            dirs::data_dir().unwrap_or_default().join("glassmail")
+        })
+}
+
+pub fn cache_dir() -> PathBuf {
+    #[cfg(mobile)]
+    return APP_DIRS.get().expect("app directories initialized").cache.clone();
+    #[cfg(not(mobile))]
+    dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("glassmail")
 }
 
 /// Where an account's fetched and imported mail lives.

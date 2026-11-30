@@ -1,3 +1,5 @@
+#[cfg(target_os = "android")]
+mod android;
 mod config;
 mod desktop;
 mod fetch;
@@ -9,6 +11,7 @@ mod pop3;
 mod secrets;
 mod send;
 mod store;
+mod tls;
 mod watch;
 
 use std::{
@@ -29,6 +32,12 @@ use tauri_plugin_opener::OpenerExt;
 const PROGRAMS: &[&str] = &[
     "appimage", "bat", "bin", "cmd", "com", "deb", "desktop", "exe", "flatpakref", "jar", "js", "msi", "pl", "ps1", "py",
     "rb", "rpm", "run", "scr", "sh", "vbs",
+];
+
+#[cfg(windows)]
+const WINDOWS_PROGRAMS: &[&str] = &[
+    "appinstaller", "appx", "appxbundle", "cpl", "hta", "inf", "jse", "lnk", "msc", "msix", "msixbundle", "pif",
+    "reg", "scf", "url", "vbe", "wsf", "wsh",
 ];
 
 /// Wakes the mail checker before its next scheduled check.
@@ -134,6 +143,10 @@ async fn finish_setup(app: AppHandle, request: SetupRequest) -> Result<import::I
             c.maildir = request.maildir.as_deref().map(str::trim).filter(|m| !m.is_empty()).map(expand_home);
             c.look.theme = request.theme;
         })?;
+        #[cfg(target_os = "android")]
+        if request.account.is_some() {
+            request_notifications(&app);
+        }
         watch_all(app);
         wake();
         Ok(imported)
@@ -176,7 +189,13 @@ async fn save_settings(app: AppHandle, settings: config::Config, passwords: Hash
             stores.push(account.store.clone());
             store::ensure(&config::mail_dir(account)).map_err(|e| e.to_string())?;
         }
+        #[cfg(target_os = "android")]
+        let first_account = before.accounts.is_empty() && !settings.accounts.is_empty();
         config::update(|c| *c = settings)?;
+        #[cfg(target_os = "android")]
+        if first_account {
+            request_notifications(&app);
+        }
         watch_all(app);
         wake();
         Ok(())
@@ -224,30 +243,55 @@ async fn open_attachment(app: AppHandle, account: String, folder: String, id: St
         let (name, bytes) = maildir::attachment(&account, &folder, &id, index)?;
         let name = safe_name(&name);
         let ext = Path::new(&name).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-        if PROGRAMS.contains(&ext.as_str()) {
+        let is_program = PROGRAMS.contains(&ext.as_str());
+        #[cfg(windows)]
+        let is_program = is_program || WINDOWS_PROGRAMS.contains(&ext.as_str());
+        #[cfg(target_os = "android")]
+        let is_program = is_program || ext == "apk";
+        if is_program {
             return Err(format!("glassmail doesn't open programs from mail (.{ext}). Save it if you trust the sender."));
         }
         let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or_default();
-        let dir = dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("glassmail/attachments").join(stamp.to_string());
+        let dir = config::cache_dir().join("attachments").join(stamp.to_string());
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let path = dir.join(name);
         fs::write(&path, bytes).map_err(|e| e.to_string())?;
         Ok(path)
     })
     .await?;
+    #[cfg(target_os = "android")]
+    {
+        let _ = app;
+        blocking(move || android::open_attachment(&path)).await
+    }
+    #[cfg(not(target_os = "android"))]
     app.opener().open_path(path.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
 }
 
-/// Saves an attachment to Downloads (never over an existing file); returns its path.
+#[derive(Serialize)]
+struct SavedAttachment {
+    name: String,
+    download_path: Option<String>,
+}
+
+/// Saves an attachment to Downloads on desktop, or to the chosen document on Android.
 #[tauri::command]
-async fn save_attachment(account: String, folder: String, id: String, index: usize) -> Result<String, String> {
+async fn save_attachment(app: AppHandle, account: String, folder: String, id: String, index: usize) -> Result<Option<SavedAttachment>, String> {
     blocking(move || {
         let (name, bytes) = maildir::attachment(&account, &folder, &id, index)?;
-        let dir = dirs::download_dir().or_else(dirs::home_dir).ok_or("No Downloads folder")?;
-        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let path = free_path(&dir, &safe_name(&name));
-        fs::write(&path, bytes).map_err(|e| e.to_string())?;
-        Ok(path.to_string_lossy().into_owned())
+        let name = safe_name(&name);
+        #[cfg(target_os = "android")]
+        return android::save_attachment(&app, &name, &bytes);
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = app;
+            let dir = dirs::download_dir().or_else(dirs::home_dir).ok_or("No Downloads folder")?;
+            fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let path = free_path(&dir, &name);
+            fs::write(&path, bytes).map_err(|e| e.to_string())?;
+            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            Ok(Some(SavedAttachment { name, download_path: Some(path.to_string_lossy().into_owned()) }))
+        }
     })
     .await
 }
@@ -261,10 +305,19 @@ fn reveal(app: AppHandle, path: String) -> Result<(), String> {
 fn safe_name(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or_default();
     let clean: String = base.chars().filter(|c| !c.is_control()).collect::<String>().trim().trim_start_matches('.').to_string();
+    #[cfg(windows)]
+    let clean = {
+        let clean = clean.replace([':', '*', '?', '"', '<', '>', '|'], "_").trim_end_matches(['.', ' ']).to_string();
+        let stem = clean.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+        let numbered_device = stem.strip_prefix("COM").or_else(|| stem.strip_prefix("LPT"))
+            .is_some_and(|suffix| matches!(suffix, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"));
+        if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") || numbered_device { format!("_{clean}") } else { clean }
+    };
     if clean.is_empty() { "attachment".into() } else { clean }
 }
 
 /// `dir/name`, or `dir/name (2).ext` and so on when that's taken.
+#[cfg(not(target_os = "android"))]
 fn free_path(dir: &Path, name: &str) -> PathBuf {
     let path = dir.join(name);
     if !path.exists() {
@@ -364,8 +417,13 @@ async fn send_draft(draft: send::Draft) -> Result<(), String> {
 async fn pick_files(app: AppHandle) -> Result<Vec<FileInfo>, String> {
     blocking(move || {
         let picked = app.dialog().file().set_title("Attach files").blocking_pick_files().unwrap_or_default();
-        let paths: Vec<String> = picked.into_iter().filter_map(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned()).collect();
-        Ok(describe_files(&paths))
+        #[cfg(target_os = "android")]
+        return android::stage_attachments(&app, picked);
+        #[cfg(not(target_os = "android"))]
+        {
+            let paths: Vec<String> = picked.into_iter().filter_map(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned()).collect();
+            Ok(describe_files(&paths))
+        }
     })
     .await
 }
@@ -481,6 +539,14 @@ fn notify(app: &AppHandle, new: &[String]) {
     let _ = app.notification().builder().title("glassmail").body(body).show();
 }
 
+#[cfg(target_os = "android")]
+fn request_notifications(app: &AppHandle) {
+    let notification = app.notification();
+    if matches!(notification.permission_state(), Ok(tauri_plugin_notification::PermissionState::Prompt)) {
+        let _ = notification.request_permission();
+    }
+}
+
 /// File IO, network, MIME parsing and image work: keep it off the async runtime.
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
@@ -488,11 +554,18 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Sen
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(tauri_plugin_fs::init()).plugin(android::plugin());
+    builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            #[cfg(mobile)]
+            config::init_dirs(app.handle())?;
+            #[cfg(target_os = "android")]
+            tls::init_android()?;
             let (tx, rx) = mpsc::channel();
             let _ = WAKE.set(Mutex::new(tx));
             let handle = app.handle().clone();

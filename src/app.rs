@@ -1249,10 +1249,11 @@ fn message(r: Reader, m: Full, account: String, folder: String) -> impl IntoView
             let (a, f, id) = (a.clone(), f.clone(), id.clone());
             spawn_local(async move {
                 match api::save_attachment(a, f, id, index).await {
-                    Ok(path) => {
-                        let name = path.rsplit('/').next().unwrap_or_default().to_string();
-                        r.tell.run((format!("Saved {name} to Downloads"), Some(ToastAction::Reveal(path))));
-                    }
+                    Ok(Some(saved)) => match saved.download_path {
+                        Some(path) => r.tell.run((format!("Saved {} to Downloads", saved.name), Some(ToastAction::Reveal(path)))),
+                        None => tell(format!("Saved {}", saved.name)),
+                    },
+                    Ok(None) => {}
                     Err(e) => tell(e),
                 }
             });
@@ -1313,7 +1314,7 @@ fn message(r: Reader, m: Full, account: String, folder: String) -> impl IntoView
                                     <span>{a.name}</span>
                                     <span class="gm-attachments__size">{size(a.size)}</span>
                                 </button>
-                                <button class="gm-attachment__save" aria-label=save_label data-tip="Save to Downloads" on:click=move |_| save_attachment(index)>
+                                <button class="gm-attachment__save" aria-label=save_label data-tip="Save attachment" on:click=move |_| save_attachment(index)>
                                     {icon("download")}
                                 </button>
                             </li>

@@ -14,13 +14,12 @@ use std::{
 
 use imap::types::Flag;
 use imap_proto::NameAttribute;
-use native_tls::{TlsConnector, TlsStream};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     config::{self, Account, Security},
     fetch::{Report, describe},
-    store,
+    store, tls,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -39,7 +38,7 @@ struct Seen {
     last_uid: u32,
 }
 
-type Session = imap::Session<TlsStream<TcpStream>>;
+type Session = imap::Session<tls::Stream>;
 
 pub fn test(account: &Account, password: &str) -> Result<String, String> {
     let mut session = connect(account, password)?;
@@ -113,11 +112,9 @@ fn connect(account: &Account, password: &str) -> Result<Session, String> {
     let tcp = TcpStream::connect_timeout(&addr, TIMEOUT).map_err(|e| format!("Can't reach {host}:{}: {e}", account.port))?;
     tcp.set_read_timeout(Some(TIMEOUT)).ok();
     tcp.set_write_timeout(Some(TIMEOUT)).ok();
-    let tls = TlsConnector::new().map_err(|e| e.to_string())?;
-    let secure = |tcp| tls.connect(host, tcp).map_err(|e| format!("Secure connection to {host} failed: {e}"));
     let client = match account.security {
         Security::Tls => {
-            let mut client = imap::Client::new(secure(tcp)?);
+            let mut client = imap::Client::new(tls::connect(host, tcp)?);
             client.read_greeting().map_err(fail)?;
             client
         }
@@ -125,7 +122,7 @@ fn connect(account: &Account, password: &str) -> Result<Session, String> {
             let mut tcp = tcp;
             starttls(&mut tcp)?;
             // The server greets once, before STARTTLS, so there's none to read now.
-            let mut client = imap::Client::new(secure(tcp)?);
+            let mut client = imap::Client::new(tls::connect(host, tcp)?);
             client.greeting_read = true;
             client
         }

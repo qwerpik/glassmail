@@ -2,7 +2,7 @@
 //! theme's accent seeds a Material 3 colour scheme (dynamic colour), and its
 //! mode says light or dark. Without a theme glassmail uses its own seed.
 
-use std::{collections::BTreeMap, fs};
+use std::collections::BTreeMap;
 
 use material_colors::{
     blend::harmonize,
@@ -15,7 +15,6 @@ use material_colors::{
 };
 use serde::Serialize;
 
-const OMARCHY_THEME: &str = ".local/state/omarchy/current/theme/colors.toml";
 /// glassmail's own seed: the sea green it always had.
 const SEED: u32 = 0x08655a;
 /// The flag's colour before it's harmonised with the seed.
@@ -36,8 +35,13 @@ pub struct Desktop {
 }
 
 pub fn read() -> Desktop {
-    let theme = dirs::home_dir().and_then(|h| fs::read_to_string(h.join(OMARCHY_THEME)).ok());
-    from_theme(theme.as_deref())
+    #[cfg(target_os = "linux")]
+    {
+        let theme = dirs::home_dir().and_then(|h| std::fs::read_to_string(h.join(".local/state/omarchy/current/theme/colors.toml")).ok());
+        from_theme(theme.as_deref())
+    }
+    #[cfg(not(target_os = "linux"))]
+    from_theme(None)
 }
 
 fn from_theme(toml: Option<&str>) -> Desktop {
