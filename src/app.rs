@@ -316,6 +316,26 @@ struct Toast {
     action: Option<ToastAction>,
 }
 
+/// The open message: a file key is only unique within one folder of one account.
+#[derive(Clone, PartialEq, Debug)]
+struct Sel {
+    account: String,
+    folder: String,
+    id: String,
+}
+
+impl Sel {
+    fn of(m: &Summary) -> Sel {
+        Sel { account: m.account.clone(), folder: m.folder.clone(), id: m.id.clone() }
+    }
+
+    /// The list row's HTML id (aria-activedescendant points at it).
+    fn dom_id(&self) -> String {
+        let raw = format!("row-{}-{}-{}", self.account, self.folder, self.id);
+        raw.chars().map(|c| if c.is_alphanumeric() || "-_.".contains(c) { c } else { '_' }).collect()
+    }
+}
+
 /// A list row: one message, or a conversation shown by its newest message.
 #[derive(Clone, PartialEq)]
 struct Row {
@@ -353,9 +373,10 @@ struct Reader {
 #[component]
 fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<Theme>) -> impl IntoView {
     let place = RwSignal::new(Place { account: String::new(), folder: "Inbox".into() });
-    let selected = RwSignal::new(None::<String>);
+    let selected = RwSignal::new(None::<Sel>);
     let query = RwSignal::new(String::new());
-    let found = RwSignal::new(None::<(String, Vec<Summary>)>);
+    // The index's answer, with the place and words it was asked for.
+    let found = RwSignal::new(None::<(Place, String, Vec<Summary>)>);
     let generation = RwSignal::new(0u32);
     let original_colors = RwSignal::new(false);
     let allowed = RwSignal::new(Vec::<String>::new());
@@ -369,7 +390,8 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
     let settings = RwSignal::new(None::<Settings>);
     let settings_open = RwSignal::new(false);
     let picker = RwSignal::new(false);
-    let confirm_empty = RwSignal::new(false);
+    // Empty Trash or Junk, asked about: the folder of the account it was asked for, and how many.
+    let confirm_empty = RwSignal::new(None::<(Place, usize)>);
     let compose = RwSignal::new(None::<Draft>);
     let phone = Navigation::new(move || compose.with_untracked(Option::is_some));
     let folder_menu = NodeRef::<html::Button>::new();
@@ -466,7 +488,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
         if !q.trim().is_empty() {
             // The index's answer once it's in; until then, the quick one from the list.
             let list = match found.get() {
-                Some((asked, list)) if asked == q => list,
+                Some((at, asked, list)) if asked == q && place.with(|p| *p == at) => list,
                 _ => all.with(|l| search::filter(l, &q)),
             };
             return list.into_iter().map(single).collect::<Vec<_>>();
@@ -475,20 +497,17 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
     });
     // The open row; a message a search leaves out stays open too.
     let current = Memo::new(move |_| {
-        let id = selected.get()?;
-        rows.with(|r| r.iter().find(|row| row.ids.contains(&id)).cloned())
-            .or_else(|| all.with(|l| l.iter().find(|m| m.id == id).cloned().map(single)))
+        let sel = selected.get()?;
+        rows.with(|r| r.iter().find(|row| row.has(&sel)).cloned())
+            .or_else(|| all.with(|l| l.iter().find(|m| Sel::of(m) == sel).cloned().map(single)))
     });
     let talk = LocalResource::new(move || {
-        let (p, id) = (place.get_untracked(), selected.get());
+        let sel = selected.get();
         generation.track();
         async move {
-            match id {
-                Some(id) => {
-                    // A search in all folders can open a message from another one.
-                    let (account, folder) = current.get_untracked().map_or((p.account, p.folder), |r| (r.lead.account, r.lead.folder));
-                    api::conversation(account, folder, id.clone()).await.map(|list| Some((id, list)))
-                }
+            match sel {
+                // Tagged with the selection it answers, so a late answer never stands in for the next one.
+                Some(sel) => api::conversation(sel.account.clone(), sel.folder.clone(), sel.id.clone()).await.map(|list| Some((sel, list))),
                 None => Ok(None),
             }
         }
@@ -508,10 +527,11 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                     return;
                 }
                 spawn_local(async move {
-                    if let Ok(list) = api::search(p.account, p.folder, q.clone()).await
+                    if let Ok(list) = api::search(p.account.clone(), p.folder.clone(), q.clone()).await
                         && query.get_untracked() == q
+                        && place.get_untracked() == p
                     {
-                        found.set(Some((q, list)));
+                        found.set(Some((p, q, list)));
                     }
                 });
             },
@@ -519,20 +539,22 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
         );
     });
     // A newly opened conversation starts with its newest, the opened and the unread messages open.
-    Effect::new(move |seen: Option<String>| {
-        let Some(Ok(Some((id, list)))) = talk.get() else { return seen.unwrap_or_default() };
-        if seen.as_deref() != Some(id.as_str()) {
-            let here = place.with_untracked(|p| p.folder.clone());
+    Effect::new(move |seen: Option<Option<Sel>>| {
+        let Some(Ok(Some((sel, list)))) = talk.get() else { return seen.flatten() };
+        if seen.flatten().as_ref() != Some(&sel) {
             let newest = list.last().map(card_key);
             let fresh = fresh.get_untracked();
             expanded.set(
                 list.iter()
-                    .filter(|m| Some(card_key(m)) == newest || (m.folder == here && (m.id == id || fresh.contains(&m.id))))
+                    .filter(|m| {
+                        Some(card_key(m)) == newest
+                            || (m.account == sel.account && m.folder == sel.folder && (m.id == sel.id || fresh.contains(&m.id)))
+                    })
                     .map(card_key)
                     .collect(),
             );
         }
-        id
+        Some(sel)
     });
 
     // Messages from the backend come in English; known ones show in the interface's language.
@@ -570,17 +592,23 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
         if place.with_untracked(|p| p.folder != row.lead.folder) {
             return if test(&row.lead) { row.ids.clone() } else { Vec::new() };
         }
-        all.with_untracked(|l| l.iter().filter(|m| test(m) && row.ids.contains(&m.id)).map(|m| m.id.clone()).collect::<Vec<_>>())
+        all.with_untracked(|l| {
+            l.iter()
+                .filter(|m| test(m) && m.account == row.lead.account && m.folder == row.lead.folder && row.ids.contains(&m.id))
+                .map(|m| m.id.clone())
+                .collect::<Vec<_>>()
+        })
     };
     let dark_mail = move || settings.with_untracked(|s| s.as_ref().is_none_or(|s| s.look.dark_mail));
     // Opening marks a row read, now, after a few seconds or never, per Settings.
     let open = move |row: &Row| {
-        if selected.get_untracked().as_deref() != Some(row.lead.id.as_str()) {
+        let sel = Sel::of(&row.lead);
+        if selected.get_untracked().as_ref() != Some(&sel) {
             original_colors.set(!dark_mail());
             has_html.set(false);
             fresh.set(ids_where(row, |m| m.unread));
         }
-        selected.set(Some(row.lead.id.clone()));
+        selected.set(Some(sel.clone()));
         phone.open(Pane::Message);
         if !row.unread {
             return;
@@ -590,10 +618,9 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
         match settings.with_untracked(|s| s.as_ref().map_or(MarkRead::Open, |s| s.reading.mark_read)) {
             MarkRead::Open => change(folder, ids, "S", ""),
             MarkRead::Delay => {
-                let lead = row.lead.id.clone();
                 set_timeout(
                     move || {
-                        if selected.get_untracked().as_deref() == Some(lead.as_str()) {
+                        if selected.get_untracked().as_ref() == Some(&sel) {
                             change(folder, ids, "S", "");
                         }
                     },
@@ -628,7 +655,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
         if list.is_empty() {
             return;
         }
-        let at = selected.get_untracked().and_then(|id| list.iter().position(|r| r.ids.contains(&id)));
+        let at = selected.get_untracked().and_then(|sel| list.iter().position(|r| r.has(&sel)));
         let next = at.map_or(0, |i| (i as isize + by).clamp(0, list.len() as isize - 1) as usize);
         open(&list[next]);
         reveal(next);
@@ -644,7 +671,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
         let list = rows.get_untracked();
         let neighbour = list
             .iter()
-            .position(|r| r.lead.id == row.lead.id)
+            .position(|r| Sel::of(&r.lead) == Sel::of(&row.lead))
             .and_then(|i| list.get(i + 1).or_else(|| i.checked_sub(1).and_then(|j| list.get(j))))
             .cloned();
         let moved = Moved { ids: row.ids.clone(), from: from.clone(), to: to.clone() };
@@ -675,7 +702,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
             match api::move_messages(m.from.account.clone(), m.to.clone(), m.ids.clone(), m.from.folder.clone()).await {
                 Ok(()) => {
                     if place.get_untracked() == m.from {
-                        selected.set(m.ids.first().cloned());
+                        selected.set(m.ids.first().map(|id| Sel { account: m.from.account.clone(), folder: m.from.folder.clone(), id: id.clone() }));
                     }
                     show(t("Moved back").into(), None);
                     refresh();
@@ -720,8 +747,10 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
         if compose.with_untracked(Option::is_some) || in_folder("Drafts") {
             return;
         }
+        // Only the conversation loaded for this very row: a reply right after
+        // switching rows must not pick up the previous conversation's newest message.
         let newest = match talk.get_untracked() {
-            Some(Ok(Some((_, list)))) if conversations() => list.last().cloned(),
+            Some(Ok(Some((sel, list)))) if conversations() && row.has(&sel) => list.last().cloned(),
             _ => None,
         };
         let (folder, id) = newest.map_or((row.lead.folder.clone(), row.lead.id.clone()), |m| (m.folder, m.id));
@@ -756,6 +785,9 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
 
     let pick = move |account: String, name: String| {
         phone.back(Pane::Folders);
+        // A question about the folder shown can't outlive it.
+        confirm_empty.set(None);
+        picker.set(false);
         if place.with_untracked(|p| p.account == account && p.folder == name) {
             return;
         }
@@ -844,6 +876,8 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
             && !ev.meta_key()
             && !settings_open.get_untracked()
             && compose.with_untracked(Option::is_none)
+            && !picker.get_untracked()
+            && confirm_empty.with_untracked(Option::is_none)
             && let Some(n) = ev.key().parse::<usize>().ok().filter(|n| (0..=9).contains(n))
         {
             let account = if n == 0 { several.get_untracked().then(|| ALL.to_string()) } else { shown_accounts().get(n - 1).cloned() };
@@ -861,11 +895,11 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
             phone.back(Pane::Folders);
             return;
         }
-        if picker.get_untracked() || confirm_empty.get_untracked() {
+        if picker.get_untracked() || confirm_empty.with_untracked(Option::is_some) {
             if ev.key() == "Escape" {
                 ev.prevent_default();
                 picker.set(false);
-                confirm_empty.set(false);
+                confirm_empty.set(None);
             }
             return;
         }
@@ -1055,16 +1089,20 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
     let cards = move || {
         let Some(row) = current.get() else { return Vec::new() };
         match talk.get() {
-            Some(Ok(Some((id, list)))) if row.ids.contains(&id) && conversations() && list.len() > 1 => list,
-            Some(Ok(Some((id, list)))) if row.ids.contains(&id) => list.into_iter().filter(|m| m.id == id).collect(),
+            Some(Ok(Some((sel, list)))) if row.has(&sel) && conversations() && list.len() > 1 => list,
+            Some(Ok(Some((sel, list)))) if row.has(&sel) => list.into_iter().filter(|m| Sel::of(m) == sel).collect(),
             _ => vec![row.lead],
         }
     };
     let single = Signal::derive(move || cards().len() <= 1);
 
+    // Empties exactly the folder the dialog asked about, whatever is shown now.
     let empty_now = move || {
-        let p = place.get_untracked();
-        confirm_empty.set(false);
+        let Some((p, _)) = confirm_empty.get_untracked() else { return };
+        confirm_empty.set(None);
+        if p.account == ALL {
+            return;
+        }
         spawn_local(async move {
             match api::empty_folder(p.account, p.folder.clone()).await {
                 Ok(n) => {
@@ -1186,7 +1224,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                                 on:click=move |_| phone.open(Pane::Folders)>{icon("menu")}</button>
                             <h1 class="gm-list-title">{move || place.with(|p| i18n::folder(&p.folder))}</h1>
                             {move || emptiable().then(|| view! {
-                                <button class="gm-btn gm-btn--tonal gm-btn--small" on:click=move |_| confirm_empty.set(true)>
+                                <button class="gm-btn gm-btn--tonal gm-btn--small" on:click=move |_| confirm_empty.set(Some((place.get_untracked(), all.with_untracked(Vec::len))))>
                                     {move || tf("Empty {}", &[&place.with(|p| i18n::folder(&p.folder))])}
                                 </button>
                             })}
@@ -1241,7 +1279,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                         role="listbox"
                         tabindex="0"
                         aria-label=move || tf("Messages in {}", &[&place.with(|p| p.folder.clone())])
-                        aria-activedescendant=move || selected.get().map(|id| format!("row-{id}"))
+                        aria-activedescendant=move || selected.get().map(|s| s.dom_id())
                         on:scroll=move |_| {
                         if let Some(el) = list_box.get_untracked() {
                             scroll.set(el.scroll_top());
@@ -1326,9 +1364,9 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
             let from = current.get_untracked().map_or(p.folder, |r| r.lead.folder);
             folder_picker(names, from, picker, move_current)
         })}
-        {move || confirm_empty.get().then(|| {
-            let f = place.with_untracked(|p| p.folder.clone());
-            let n = all.with_untracked(Vec::len);
+        {move || confirm_empty.get().map(|(asked, n)| {
+            let f = asked.folder.clone();
+            let whose = several.get_untracked().then(|| asked.account.clone());
             // Focus starts on the safe choice.
             let cancel = NodeRef::<html::Button>::new();
             Effect::new(move |_| {
@@ -1337,12 +1375,13 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                 }
             });
             view! {
-                <div class="gm-sheet-backdrop" on:click=move |_| confirm_empty.set(false)></div>
+                <div class="gm-sheet-backdrop" on:click=move |_| confirm_empty.set(None)></div>
                 <section class="gm-confirm gm-card" role="alertdialog" aria-modal="true" aria-label=tf("Empty {}", &[&i18n::folder(&f)])>
                     <h2>{tf("Empty {}?", &[&i18n::folder(&f)])}</h2>
+                    {whose.map(|a| view! { <p class="gm-list-account" data-tone=tone(&a)>{a.clone()}</p> })}
                     <p>{tf("{} will be deleted for good. This can’t be undone.", &[&count(n, "message")])}</p>
                     <div class="gm-card__actions">
-                        <button class="gm-btn" node_ref=cancel on:click=move |_| confirm_empty.set(false)>{t("Cancel")}</button>
+                        <button class="gm-btn" node_ref=cancel on:click=move |_| confirm_empty.set(None)>{t("Cancel")}</button>
                         <button class="gm-btn gm-btn--danger" on:click=move |_| empty_now()>{t("Delete for good")}</button>
                     </div>
                 </section>
@@ -1373,6 +1412,13 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
     }
 }
 
+impl Row {
+    /// Whether the open message is one of this row's.
+    fn has(&self, s: &Sel) -> bool {
+        self.lead.account == s.account && self.lead.folder == s.folder && self.ids.contains(&s.id)
+    }
+}
+
 fn single(m: Summary) -> Row {
     Row { ids: vec![m.id.clone()], unread: m.unread, flagged: m.flagged, lead: m }
 }
@@ -1399,7 +1445,7 @@ fn group(list: &[Summary]) -> Vec<Row> {
 }
 
 fn card_key(m: &Summary) -> String {
-    format!("{}/{}", m.folder, m.id)
+    format!("{}/{}/{}", m.account, m.folder, m.id)
 }
 
 /// One message of the open conversation: its sender line, and when open its
@@ -1679,14 +1725,17 @@ fn folder_picker(
     }
 }
 
-fn row(i: usize, r: Row, selected: RwSignal<Option<String>>, open: impl Fn(&Row) + Copy + 'static, shown: Place) -> impl IntoView {
+fn row(i: usize, r: Row, selected: RwSignal<Option<Sel>>, open: impl Fn(&Row) + Copy + 'static, shown: Place) -> impl IntoView {
     // Found by a search in all folders: say where it is.
     let elsewhere = (r.lead.folder != shown.folder).then(|| r.lead.folder.clone());
     // In the unified Inbox: whose it is.
     let whose = (shown.account == ALL).then(|| r.lead.account.split('@').next().unwrap_or_default().to_string());
     let whose_tone = tone(&r.lead.account);
-    let ids = r.ids.clone();
-    let is_selected = move || selected.with(|s| s.as_ref().is_some_and(|id| ids.contains(id))).to_string();
+    let dom_id = Sel::of(&r.lead).dom_id();
+    let is_selected = {
+        let r = r.clone();
+        move || selected.with(|s| s.as_ref().is_some_and(|s| r.has(s))).to_string()
+    };
     let m = r.lead.clone();
     let no_subject = m.subject.is_none();
     let n = r.ids.len();
@@ -1698,7 +1747,7 @@ fn row(i: usize, r: Row, selected: RwSignal<Option<String>>, open: impl Fn(&Row)
             class=("is-unread", unread)
             role="option"
             aria-selected=is_selected
-            id=format!("row-{}", m.id)
+            id=dom_id
             style:top=format!("{}px", i as i32 * ROW)
             on:click=move |_| open(&r)
         >
