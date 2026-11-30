@@ -98,8 +98,8 @@ The liquid-glass look is replaced (glass's own items under Design polish are dro
 ## Design polish (alongside)
 
 - [x] App icon in Material 3 Expressive: a cookie-shaped envelope with a sun badge (`design/icon.py` writes `design/icon.svg`)
-- [ ] Refraction on the action bar (WebGL), the "liquid" part of liquid glass
-- [ ] Optional see-through window with compositor blur (Hyprland, KDE, GNOME)
+- ~~Refraction on the action bar (WebGL), the "liquid" part of liquid glass~~ (dropped with the glass look)
+- ~~Optional see-through window with compositor blur (Hyprland, KDE, GNOME)~~ (dropped with the glass look)
 - [x] Theme follows the desktop (Omarchy colours, light or dark per theme)
 - [x] Theme setting: follow the desktop, or force light or dark
 - [x] Unslop pass: quiet neutral glass, 4px grid, weights 400/500, the desktop's monospace for dates and counts
@@ -110,7 +110,7 @@ The liquid-glass look is replaced (glass's own items under Design polish are dro
 ## Release
 
 - [ ] Choose a licence (MIT/Apache-2.0 or GPL-3.0)
-- [ ] CI: build, `clippy`, tests on every push
-- [ ] Packages: AUR (`glassmail-bin`), Flatpak, AppImage
+- [x] CI: build, `clippy`, tests on every push (`.github/workflows/ci.yml`; runs once the repository is pushed)
+- [ ] Packages: AUR (`glassmail-bin`), Flatpak, AppImage (an Arch PKGBUILD that builds from git is in `packaging/arch`)
 - [ ] Screenshots and a short launch video for the README
 - [ ] Make the repository public and announce it
