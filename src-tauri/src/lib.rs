@@ -127,7 +127,10 @@ async fn finish_setup(app: AppHandle, request: SetupRequest) -> Result<import::I
         if let Some(account) = &mut account {
             let password = password_for(request.password.clone(), request.evolution.as_deref(), &account.address)?;
             secrets::store(&account.address, &password)?;
-            account.store = "mail".into();
+            let id = uuid::Uuid::new_v4();
+            account.id = Some(id);
+            let occupied = config::get()?.accounts.into_iter().map(|a| a.store).collect();
+            account.store = config::reserve_store(&config::data_dir(), id, &occupied, true).map_err(|e| e.to_string())?;
         }
         let imported = match &account {
             Some(a) => import::import(a, &request.import)?,
@@ -167,11 +170,23 @@ async fn save_settings(app: AppHandle, settings: config::Config, passwords: Hash
     blocking(move || {
         let before = config::get()?;
         let mut settings = settings;
-        let mut stores: Vec<String> = Vec::new();
+        let data = config::data_dir();
+        let mut stores: std::collections::HashSet<_> = before.accounts.iter().map(|a| a.store.clone()).collect();
+        let mut ids = std::collections::HashSet::new();
+        let mut addresses = std::collections::HashSet::new();
         for account in &mut settings.accounts {
             account.address = account.address.trim().to_string();
             if account.address.is_empty() {
                 return Err("Every account needs an email address".into());
+            }
+            if !addresses.insert(account.address.to_lowercase()) {
+                return Err(format!("An account already uses {}", account.address));
+            }
+            let earlier = account.id.and_then(|id| before.accounts.iter().find(|a| a.id == Some(id)));
+            if let Some(id) = earlier.and_then(|a| a.id)
+                && !ids.insert(id)
+            {
+                return Err(format!("Account repeated: {}", account.address));
             }
             match passwords.get(&account.address).filter(|p| !p.is_empty()) {
                 Some(p) => secrets::store(&account.address, p)?,
@@ -180,13 +195,14 @@ async fn save_settings(app: AppHandle, settings: config::Config, passwords: Hash
                 }
                 None => {}
             }
-            // Keep each account's own store; one new here, or that clashes, gets its own.
-            let earlier = before.account(&account.address).map(|a| a.store.clone());
-            account.store = earlier.unwrap_or_else(|| config::new_store(&account.address));
-            if stores.contains(&account.store) {
-                account.store = config::new_store(&account.address);
+            if let Some(earlier) = earlier {
+                account.store = earlier.store.clone();
+            } else {
+                let id = uuid::Uuid::new_v4();
+                account.id = Some(id);
+                account.store = config::reserve_store(&data, id, &stores, false).map_err(|e| e.to_string())?;
+                stores.insert(account.store.clone());
             }
-            stores.push(account.store.clone());
             store::ensure(&config::mail_dir(account)).map_err(|e| e.to_string())?;
         }
         #[cfg(target_os = "android")]
@@ -503,13 +519,13 @@ fn wake() {
 /// Checks every account when it's due (its `check_minutes`), and all of them
 /// at once when woken.
 fn checker(app: AppHandle, wake: mpsc::Receiver<()>) {
-    let mut last: HashMap<String, Instant> = HashMap::new();
+    let mut last: HashMap<Option<uuid::Uuid>, Instant> = HashMap::new();
     let mut forced = true;
     loop {
         let accounts = config::get().map(|c| c.accounts).unwrap_or_default();
         let due: Vec<&config::Account> = accounts
             .iter()
-            .filter(|a| forced || last.get(&a.address).is_none_or(|t| t.elapsed() >= Duration::from_secs(u64::from(a.check_minutes.max(1)) * 60)))
+            .filter(|a| forced || last.get(&a.id).is_none_or(|t| t.elapsed() >= Duration::from_secs(u64::from(a.check_minutes.max(1)) * 60)))
             .collect();
         // GLASSMAIL_MAILDIR reads a Maildir as it is; GLASSMAIL_OFFLINE never fetches (demos, tests).
         let offline = std::env::var_os("GLASSMAIL_MAILDIR").is_some() || std::env::var_os("GLASSMAIL_OFFLINE").is_some();
@@ -517,7 +533,7 @@ fn checker(app: AppHandle, wake: mpsc::Receiver<()>) {
             publish(&app, MailStatus::Checking);
             let (mut new, mut errors) = (Vec::new(), Vec::new());
             for account in due {
-                last.insert(account.address.clone(), Instant::now());
+                last.insert(account.id, Instant::now());
                 match secrets::password(&account.address).and_then(|p| fetch::check(account, &p)) {
                     Ok(report) => new.extend(report.new),
                     Err(e) if accounts.len() > 1 => errors.push(format!("{}: {e}", account.address)),

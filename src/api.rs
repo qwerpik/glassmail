@@ -111,6 +111,8 @@ pub enum Security {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Account {
     #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
     pub protocol: Protocol,
     pub address: String,
     pub name: String,

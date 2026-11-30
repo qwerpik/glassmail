@@ -72,6 +72,7 @@ pub fn Onboarding(
         });
     };
     let manual_account = move || Account {
+        id: None,
         protocol: protocol.get_untracked(),
         address: address.get_untracked().trim().to_string(),
         name: String::new(),

@@ -5,10 +5,8 @@
 
 use std::{
     collections::HashMap,
-    fs,
     io::{BufRead, BufReader, Write},
     net::{TcpStream, ToSocketAddrs},
-    path::PathBuf,
     time::Duration,
 };
 
@@ -18,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     config::{self, Account, Security},
-    fetch::{Report, describe},
+    fetch::{Report, describe, load_state, save_state},
     store, tls,
 };
 
@@ -28,7 +26,7 @@ const FIRST_SYNC: usize = 500;
 
 /// Per server folder: its UIDVALIDITY and the highest UID already copied.
 #[derive(Serialize, Deserialize, Default)]
-struct State {
+pub(crate) struct State {
     folders: HashMap<String, Seen>,
 }
 
@@ -53,7 +51,8 @@ pub fn test(account: &Account, password: &str) -> Result<String, String> {
 pub fn check(account: &Account, password: &str) -> Result<Report, String> {
     let root = config::mail_dir(account);
     store::ensure(&root).map_err(|e| e.to_string())?;
-    let mut state = load(account);
+    let data = config::data_dir();
+    let mut state: State = load_state(&data, account);
     let mut known = store::Known::read(&root);
     let mut session = connect(account, password)?;
     let mut report = Report::default();
@@ -93,11 +92,11 @@ pub fn check(account: &Account, password: &str) -> Result<Report, String> {
                 last = last.max(uid);
             }
             state.folders.insert(server.clone(), Seen { validity, last_uid: last });
-            save(account, &state)?;
+            save_state(&data, account, &state)?;
         }
         state.folders.insert(server, Seen { validity, last_uid: last });
     }
-    save(account, &state)?;
+    save_state(&data, account, &state)?;
     session.logout().ok();
     Ok(report)
 }
@@ -207,23 +206,6 @@ fn unix_newlines(body: &[u8]) -> Vec<u8> {
 
 fn fail(e: imap::Error) -> String {
     format!("IMAP: {e}")
-}
-
-fn state_file(account: &Account) -> PathBuf {
-    let name: String = account.address.chars().map(|c| if c.is_alphanumeric() || c == '.' || c == '@' { c } else { '_' }).collect();
-    config::data_dir().join(format!("imap-{name}.json"))
-}
-
-fn load(account: &Account) -> State {
-    fs::read(state_file(account)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
-}
-
-fn save(account: &Account, state: &State) -> Result<(), String> {
-    let path = state_file(account);
-    fs::create_dir_all(config::data_dir()).map_err(|e| e.to_string())?;
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, serde_json::to_vec(state).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    fs::rename(tmp, path).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

@@ -1794,6 +1794,7 @@ dependencies = [
  "mime_guess",
  "ndk-context",
  "notify",
+ "rustix",
  "rustls",
  "rustls-platform-verifier",
  "secret-service",
@@ -1806,7 +1807,9 @@ dependencies = [
  "tauri-plugin-fs",
  "tauri-plugin-notification",
  "tauri-plugin-opener",
+ "tempfile",
  "toml 0.8.2",
+ "uuid",
 ]
 
 [[package]]

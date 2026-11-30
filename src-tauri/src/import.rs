@@ -199,6 +199,7 @@ fn evolution_accounts(sources: &Path) -> Vec<FoundAccount> {
                 _ => 1,
             };
             let mut account = Account {
+                    id: None,
                     protocol: Protocol::Pop3,
                     address,
                     name: identity.map(|i| get(i, "Mail Identity", "Name")).unwrap_or_default(),

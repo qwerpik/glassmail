@@ -6,12 +6,12 @@
 use std::{
     collections::{HashMap, HashSet},
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 
 use mail_parser::{Address, MessageParser};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{
     config::{self, Account, Protocol},
@@ -62,7 +62,8 @@ fn test_pop(account: &Account, password: &str) -> Result<String, String> {
 fn check_pop(account: &Account, password: &str) -> Result<Report, String> {
     let root = config::mail_dir(account);
     store::ensure(&root).map_err(|e| e.to_string())?;
-    let mut state = load(account);
+    let data = config::data_dir();
+    let mut state: State = load_state(&data, account);
     let mut known = store::Known::read(&root);
     let mut pop = Pop3::connect(&account.host, account.port, account.security)?;
     pop.login(&account.username, password)?;
@@ -86,7 +87,7 @@ fn check_pop(account: &Account, password: &str) -> Result<Report, String> {
     };
     let downloaded = download();
     // Saved even after an error, so nothing already stored is fetched again.
-    save(account, &state)?;
+    save_state(&data, account, &state)?;
     downloaded?;
 
     let mut deleted = HashSet::new();
@@ -103,7 +104,7 @@ fn check_pop(account: &Account, password: &str) -> Result<Report, String> {
     pop.quit()?;
     report.deleted = deleted.len();
     state.seen.retain(|u, _| !deleted.contains(u) && list.iter().any(|(_, l)| l == u));
-    save(account, &state)?;
+    save_state(&data, account, &state)?;
     Ok(report)
 }
 
@@ -118,19 +119,136 @@ pub fn describe(raw: &[u8]) -> String {
     }
 }
 
-fn state_file(account: &Account) -> PathBuf {
-    let name: String = account.address.chars().map(|c| if c.is_alphanumeric() || c == '.' || c == '@' { c } else { '_' }).collect();
-    config::data_dir().join(format!("pop3-{name}.json"))
+fn legacy_name(account: &Account) -> String {
+    account.address.chars().map(|c| if c.is_alphanumeric() || c == '.' || c == '@' { c } else { '_' }).collect()
 }
 
-fn load(account: &Account) -> State {
-    fs::read(state_file(account)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+fn protocol_name(protocol: Protocol) -> &'static str {
+    match protocol {
+        Protocol::Pop3 => "pop3",
+        Protocol::Imap => "imap",
+    }
 }
 
-fn save(account: &Account, state: &State) -> Result<(), String> {
-    let path = state_file(account);
-    fs::create_dir_all(config::data_dir()).map_err(|e| e.to_string())?;
+/// Called once, while assigning ids to accounts from an older config.
+pub fn migrate_legacy(data: &Path, account: &Account, accounts: &[Account]) -> Result<(), String> {
+    let name = legacy_name(account);
+    let folded = name.to_lowercase();
+    if accounts.iter().filter(|a| legacy_name(a).to_lowercase() == folded).count() != 1 {
+        return Ok(());
+    }
+    let path = data.join(format!("{}-{name}.json", protocol_name(account.protocol)));
+    match account.protocol {
+        Protocol::Pop3 => adopt::<State>(data, account, &path),
+        Protocol::Imap => adopt::<imap_fetch::State>(data, account, &path),
+    }
+}
+
+fn adopt<T: DeserializeOwned + Serialize>(data: &Path, account: &Account, path: &Path) -> Result<(), String> {
+    if let Some(state) = read_json::<T>(path) {
+        save_state(data, account, &state)?;
+    }
+    Ok(())
+}
+
+/// UIDs only have meaning within one server mailbox, even if an account's id stays the same.
+#[derive(Serialize, Deserialize, PartialEq)]
+struct MailboxIdentity {
+    protocol: Protocol,
+    host: String,
+    port: u16,
+    username: String,
+}
+
+impl From<&Account> for MailboxIdentity {
+    fn from(account: &Account) -> Self {
+        Self {
+            protocol: account.protocol,
+            host: account.host.to_ascii_lowercase(),
+            port: account.port,
+            username: account.username.clone(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct BoundState<T> {
+    mailbox: MailboxIdentity,
+    state: T,
+}
+
+fn state_file(data: &Path, account: &Account) -> Option<PathBuf> {
+    let id = account.id?;
+    Some(data.join("fetch-state").join(format!("{}-{id}.json", protocol_name(account.protocol))))
+}
+
+fn read_json<T: DeserializeOwned>(path: &Path) -> Option<T> {
+    fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok())
+}
+
+pub fn load_state<T: DeserializeOwned + Default>(data: &Path, account: &Account) -> T {
+    state_file(data, account)
+        .and_then(|path| read_json::<BoundState<T>>(&path))
+        .filter(|saved| saved.mailbox == MailboxIdentity::from(account))
+        .map(|saved| saved.state)
+        .unwrap_or_default()
+}
+
+pub fn save_state<T: Serialize>(data: &Path, account: &Account, state: &T) -> Result<(), String> {
+    let path = state_file(data, account).ok_or("Missing account id")?;
+    fs::create_dir_all(data.join("fetch-state")).map_err(|e| e.to_string())?;
     let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, serde_json::to_vec(state).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let bound = BoundState { mailbox: account.into(), state };
+    fs::write(&tmp, serde_json::to_vec(&bound).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     fs::rename(tmp, path).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn account(address: &str) -> Account {
+        let mut account: Account = toml::from_str(&format!(
+            "address = \"{address}\"\nhost = \"pop.example.com\"\nport = 995\nsecurity = \"tls\"\nusername = \"{address}\"\n",
+        )).unwrap();
+        account.id = Some(uuid::Uuid::new_v4());
+        account
+    }
+
+    #[test]
+    fn legacy_collision_never_adopts_someone_elses_uidls() {
+        let scratch = tempfile::tempdir().unwrap();
+        let data = scratch.path();
+        let accounts = [account("alice+test@x"), account("alice=test@x")];
+        let [first, second] = &accounts;
+        fs::write(data.join("pop3-alice_test@x.json"), r#"{"seen":{"same-uidl":1}}"#).unwrap();
+        for account in &accounts {
+            migrate_legacy(data, account, &accounts).unwrap();
+            assert!(load_state::<State>(data, account).seen.is_empty());
+        }
+        save_state(data, first, &State { seen: HashMap::from([("same-uidl".into(), 1)]) }).unwrap();
+        assert_eq!(load_state::<State>(data, first).seen["same-uidl"], 1);
+        assert!(load_state::<State>(data, second).seen.is_empty());
+        assert_ne!(state_file(data, first), state_file(data, second));
+    }
+
+    #[test]
+    fn unique_legacy_state_is_kept_only_for_its_mailbox_identity() {
+        let scratch = tempfile::tempdir().unwrap();
+        let data = scratch.path();
+        let mut account = account("me@example.com");
+        fs::write(data.join("pop3-me@example.com.json"), r#"{"seen":{"downloaded":123}}"#).unwrap();
+        migrate_legacy(data, &account, std::slice::from_ref(&account)).unwrap();
+        assert_eq!(load_state::<State>(data, &account).seen["downloaded"], 123);
+        for changed in [
+            Account { host: "other.example.com".into(), ..account.clone() },
+            Account { port: 110, ..account.clone() },
+            Account { username: "other".into(), ..account.clone() },
+            Account { protocol: Protocol::Imap, ..account.clone() },
+        ] {
+            assert!(load_state::<State>(data, &changed).seen.is_empty());
+        }
+        account.address = "alias@example.com".into();
+        assert_eq!(load_state::<State>(data, &account).seen["downloaded"], 123);
+    }
 }
