@@ -34,7 +34,7 @@ glassmail
 
 **Krótki opis** (najwyżej 80 znaków)
 
-Twoja poczta w kolorach Material. POP3, IMAP, bez reklam i śledzenia, otwarty kod.
+Poczta w kolorach Material. POP3, IMAP, bez reklam i śledzenia, otwarty kod.
 
 **Pełny opis**
 
