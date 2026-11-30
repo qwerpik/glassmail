@@ -22,8 +22,10 @@ jobs:
           targets: wasm32-unknown-unknown
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - name: Trunk
-        run: cargo install trunk --locked
+      - name: Trunk (prebuilt)
+        uses: taiki-e/install-action@v2
+        with:
+          tool: trunk@0.22.1
       - name: Clippy (interface)
         run: cargo clippy -p glassmail-ui --target wasm32-unknown-unknown -- -D warnings
       - name: Clippy (app)

@@ -24,13 +24,15 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: trunk@${{ env.TRUNK_VERSION }}
       - name: Install Linux build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev libssl-dev libdbus-1-dev patchelf
       - name: Build AppImage and Debian package
         run: |
-          cargo install trunk --locked --version "$TRUNK_VERSION"
           npx -y @tauri-apps/cli@2.12.4 build --bundles appimage,deb --ci
       - uses: actions/upload-artifact@v4
         with:
@@ -51,10 +53,12 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: trunk@${{ env.TRUNK_VERSION }}
       - name: Build NSIS installer
         shell: bash
         run: |
-          cargo install trunk --locked --version "$TRUNK_VERSION"
           npx -y @tauri-apps/cli@2.12.4 build --bundles nsis --ci
       - uses: actions/upload-artifact@v4
         with:
@@ -77,12 +81,14 @@ jobs:
         with:
           targets: wasm32-unknown-unknown,aarch64-linux-android,x86_64-linux-android
       - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: trunk@${{ env.TRUNK_VERSION }}
       - uses: gradle/actions/setup-gradle@v4
       - name: Install Android build dependencies
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
-          cargo install trunk --locked --version "$TRUNK_VERSION"
       - name: Build Android release bundle and APK
         shell: bash
         env:
