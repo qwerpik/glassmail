@@ -407,12 +407,13 @@ kbd {
 .gm-chip[aria-pressed="true"] { background-color: var(--hue); color: var(--on-hue); border-radius: var(--shape-m); }
 .gm-chip:active { border-radius: var(--shape-s); }
 
+/* One wave per 40px tile, drawn past both edges, so the tiles meet without a step. */
 .gm-wave {
   height: 12px;
   margin: 12px 8px 0;
   background: var(--primary);
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='12'%3E%3Cpath d='M-2 6 Q8 -1 20 6 T42 6' fill='none' stroke='black' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E") 0 50% / 40px 12px repeat-x;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='12'%3E%3Cpath d='M-2 6 Q8 -1 20 6 T42 6' fill='none' stroke='black' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E") 0 50% / 40px 12px repeat-x;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='12'%3E%3Cpath d='M-20 6 Q-10 13 0 6 T20 6 T40 6 T60 6' fill='none' stroke='black' stroke-width='4'/%3E%3C/svg%3E") 0 50% / 40px 12px repeat-x;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='12'%3E%3Cpath d='M-20 6 Q-10 13 0 6 T20 6 T40 6 T60 6' fill='none' stroke='black' stroke-width='4'/%3E%3C/svg%3E") 0 50% / 40px 12px repeat-x;
   animation: gm-wave 900ms linear infinite;
 }
 @keyframes gm-wave { to { -webkit-mask-position: 40px 50%; mask-position: 40px 50%; } }
