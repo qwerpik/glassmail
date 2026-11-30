@@ -11,6 +11,11 @@ case "$keystore" in
     /*) ;;
     *) printf 'Use an absolute path outside the repository.\n' >&2; exit 2 ;;
 esac
+keystore_dir=$(cd -- "$(dirname -- "$keystore")" && pwd -P)
+repo_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
+case "$keystore_dir/" in
+    "$repo_dir/"*) printf 'Keep the keystore outside this checkout.\n' >&2; exit 2 ;;
+esac
 if [[ -e "$keystore" || -L "$keystore" ]]; then
     printf 'Keystore already exists: %s\n' "$keystore" >&2
     exit 1
