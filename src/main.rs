@@ -3,6 +3,7 @@ mod app;
 mod compose;
 mod icons;
 mod keys;
+mod mobile;
 mod onboarding;
 mod search;
 mod settings;

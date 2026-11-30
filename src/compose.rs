@@ -19,6 +19,8 @@ pub fn Compose(
     accounts: Vec<String>,
     /// Files dropped on the window while this is open.
     dropped: RwSignal<Vec<String>>,
+    /// Incremented when Android Back leaves the compose history entry.
+    back: RwSignal<u32>,
     /// Called once it's closed, with what to tell (Sent, Saved to Drafts…).
     on_close: Callback<Option<String>>,
 ) -> impl IntoView {
@@ -152,6 +154,13 @@ pub fn Compose(
             on_close.run(Some("Saved in Drafts".into()));
         });
     };
+    Effect::new(move |previous: Option<u32>| {
+        let serial = back.get();
+        if previous.is_some_and(|previous| previous != serial) {
+            close();
+        }
+        serial
+    });
     let discard = move || {
         if sending.get_untracked() {
             return;
