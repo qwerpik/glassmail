@@ -350,12 +350,23 @@ async fn list_folders() -> Result<Vec<maildir::Mailbox>, String> {
 
 #[tauri::command]
 async fn list_messages(account: String, folder: String) -> Result<Vec<maildir::Summary>, String> {
-    blocking(move || maildir::list(&account, &folder)).await
+    blocking(move || if account == maildir::ALL { maildir::list_all(&folder) } else { maildir::list(&account, &folder) }).await
 }
 
 #[tauri::command]
 async fn search(account: String, folder: String, query: String) -> Result<Vec<maildir::Summary>, String> {
     blocking(move || {
+        if account == maildir::ALL {
+            let mut lists = Vec::new();
+            for source in maildir::sources() {
+                if maildir::folder_dir(&source.root, &folder).is_none() && !query.to_lowercase().contains("in:") {
+                    continue;
+                }
+                let hits = index::search(&source.account, &folder, &query)?;
+                lists.push(maildir::summaries(&source.account, &hits)?);
+            }
+            return Ok(maildir::merge_all(lists));
+        }
         let hits = index::search(&account, &folder, &query)?;
         maildir::summaries(&account, &hits)
     })

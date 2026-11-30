@@ -93,7 +93,7 @@ The liquid-glass look is replaced (glass's own items under Design polish are dro
 - [x] Fast account switch: avatars with unread counts at the top of the rail, `` ` `` for the next account, Ctrl+1 … Ctrl+9 for one; each account keeps the folder it was left in, and new mail goes out from the account shown
 - [x] Search across all folders: `in:all` or the All folders chip, `in:<folder>` for one other folder; results say where they are, and every action works on them where they are
 - [x] HTML replies and forwards that keep the original's formatting and pictures inside the quote (plain text if you edit the quote); a draft remembers what it answers
-- [ ] Unified Inbox for all accounts
+- [x] Unified Inbox for all accounts: an All inboxes entry above the account avatars (Ctrl+0, and first in the `` ` `` round), every folder of every account together, each row tagged with its account, and every action done in that row's account
 
 ## Design polish (alongside)
 

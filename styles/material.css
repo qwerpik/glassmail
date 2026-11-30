@@ -234,6 +234,19 @@ kbd {
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
+.gm-switcher__stack {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--shape-m);
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+  opacity: .72;
+  transition: border-radius var(--spring-fast-spatial-ms) var(--spring-fast-spatial), opacity var(--spring-fast-effects-ms) var(--spring-fast-effects);
+}
+.gm-switcher__all:hover .gm-switcher__stack { opacity: 1; border-radius: var(--shape-l); }
+.gm-switcher__all[aria-selected="true"] .gm-switcher__stack { opacity: 1; border-radius: var(--shape-full); }
 .gm-switcher__add { border: 2px dashed var(--outline-variant); width: 48px; height: 48px; margin: 4px; }
 .gm-switcher__add:hover { border-color: var(--outline); background: color-mix(in srgb, var(--on-surface) 8%, transparent); }
 .gm-switcher .gm-sidebar__account { margin: 8px 16px 0; }

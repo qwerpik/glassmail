@@ -49,6 +49,8 @@ pub struct Folder {
 
 #[derive(Serialize, Clone)]
 pub struct Summary {
+    /// The account it belongs to (empty for a Maildir without one).
+    account: String,
     id: String,
     folder: String,
     from: String,
@@ -220,10 +222,40 @@ pub fn list(account: &str, folder: &str) -> Result<Vec<Summary>, String> {
     let threads = threads(&root);
     let now = Local::now();
     let mut out: Vec<Summary> =
-        metas(&dir).into_iter().map(|(e, m)| summary(folder, e, m, &threads, &now)).collect();
+        metas(&dir).into_iter().map(|(e, m)| summary(account, folder, e, m, &threads, &now)).collect();
     out.sort_by_key(|m| std::cmp::Reverse(m.timestamp));
     save_cache();
     Ok(out)
+}
+
+/// The account name that stands for all of them (the unified Inbox and the like).
+pub const ALL: &str = "*";
+
+/// A folder of every account at once, newest first. A conversation stays
+/// within its account, so the same thread in two accounts is two rows.
+pub fn list_all(folder: &str) -> Result<Vec<Summary>, String> {
+    let mut out = Vec::new();
+    for source in sources() {
+        if folder_dir(&source.root, folder).is_none() {
+            continue;
+        }
+        out.extend(list(&source.account, folder)?.into_iter().map(|mut s| {
+            s.thread = format!("{}\u{1}{}", s.account, s.thread);
+            s
+        }));
+    }
+    out.sort_by_key(|m| std::cmp::Reverse(m.timestamp));
+    Ok(out)
+}
+
+/// Search results from every account, newest first.
+pub fn merge_all(mut lists: Vec<Vec<Summary>>) -> Vec<Summary> {
+    let mut out: Vec<Summary> = lists.drain(..).flatten().collect();
+    for s in &mut out {
+        s.thread = format!("{}\u{1}{}", s.account, s.thread);
+    }
+    out.sort_by_key(|m| std::cmp::Reverse(m.timestamp));
+    out
 }
 
 /// Summaries for some messages, given as (folder, key), in the order given
@@ -236,7 +268,7 @@ pub fn summaries(account: &str, hits: &[(String, String)]) -> Result<Vec<Summary
     let mut found: HashMap<(String, String), Summary> = HashMap::new();
     for folder in folders {
         let Some(dir) = folder_dir(&root, folder) else { continue };
-        found.extend(metas(&dir).into_iter().map(|(e, m)| summary(folder, e, m, &threads, &now)).map(|s| ((s.folder.clone(), s.id.clone()), s)));
+        found.extend(metas(&dir).into_iter().map(|(e, m)| summary(account, folder, e, m, &threads, &now)).map(|s| ((s.folder.clone(), s.id.clone()), s)));
     }
     save_cache();
     Ok(hits.iter().filter_map(|hit| found.remove(hit)).collect())
@@ -253,7 +285,7 @@ pub fn conversation(account: &str, folder: &str, id: &str) -> Result<Vec<Summary
         if name != folder && matches!(name.as_str(), "Trash" | "Junk") {
             continue;
         }
-        all.extend(metas(&dir).into_iter().map(|(e, m)| summary(&name, e, m, &threads, &now)));
+        all.extend(metas(&dir).into_iter().map(|(e, m)| summary(account, &name, e, m, &threads, &now)));
     }
     save_cache();
     let thread = all
@@ -270,9 +302,10 @@ pub fn conversation(account: &str, folder: &str, id: &str) -> Result<Vec<Summary
     Ok(all)
 }
 
-fn summary(folder: &str, e: Entry, m: Meta, threads: &HashMap<String, String>, now: &DateTime<Local>) -> Summary {
+fn summary(account: &str, folder: &str, e: Entry, m: Meta, threads: &HashMap<String, String>, now: &DateTime<Local>) -> Summary {
     let node = node(&e.key, &m);
     Summary {
+        account: account.to_string(),
         thread: threads.get(&node).cloned().unwrap_or_else(|| node.clone()),
         node,
         folder: folder.to_string(),

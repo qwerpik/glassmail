@@ -31,6 +31,9 @@ pub struct Folder {
 
 #[derive(Clone, PartialEq, Deserialize)]
 pub struct Summary {
+    /// The account it belongs to, so the unified Inbox acts in the right one.
+    #[serde(default)]
+    pub account: String,
     pub id: String,
     pub folder: String,
     pub from: String,

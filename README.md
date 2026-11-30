@@ -38,7 +38,7 @@ Over POP3, mail stays on the server for `keep_days` (default 14) after glassmail
 | `,` | Settings | `?` | the tour |
 | `` ` `` | next account | Ctrl+1 … Ctrl+9 | straight to that account |
 
-With more than one account, each has its avatar at the top of the rail with its unread count; a click, `` ` `` or Ctrl+1 … Ctrl+9 switches, and each account comes back to the folder you left it in. The rail shows that account's folders, the list says which account it is, and a new message goes out from it. The + beside the avatars adds another account.
+With more than one account, each has its avatar at the top of the rail with its unread count; a click, `` ` `` or Ctrl+1 … Ctrl+9 switches, and each account comes back to the folder you left it in. The rail shows that account's folders, the list says which account it is, and a new message goes out from it. The + beside the avatars adds another account. The first entry, All inboxes (Ctrl+0), puts every account's folders together; each message there carries its account's name, and replies, moves and flags happen in that account.
 
 You write in plain text. A reply to an HTML message, or a forward of one, also goes out as HTML with the original's formatting and pictures kept inside the quote; if you change the quoted text, it goes as plain text.
 
