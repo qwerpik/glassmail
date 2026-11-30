@@ -2,6 +2,7 @@
 name = "glassmail-ui"
 description = "glassmail interface (Leptos, runs in the Tauri webview)"
 version = "0.7.0"
+license = "AGPL-3.0-only"
 edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
