@@ -24,7 +24,8 @@ pub fn init() {
     };
     set(resolve(choice));
     let system_polish = resolve(Language::Auto);
-    leptos::task::spawn_local(async move { crate::api::set_webview_language(system_polish).await });
+    // Before mount_to_body there is no Leptos executor yet, so the browser's own one runs this.
+    wasm_bindgen_futures::spawn_local(async move { crate::api::set_webview_language(system_polish).await });
 }
 
 /// Applies the language from Settings; true when the window must be drawn
