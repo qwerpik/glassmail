@@ -121,6 +121,10 @@ sdk_build_tools="$ANDROID_HOME/build-tools/36.0.0"
 | `styles/material.css` | Material 3 Expressive components (`gm-*` classes) |
 | `styles/app.css` | App layout |
 
+## Privacy
+
+glassmail collects nothing and talks only to your own mail servers (and to websites when you open a link or allow pictures). The full policy, as Google Play asks for it, is in [PRIVACY.md](PRIVACY.md).
+
 ## Licence
 
 glassmail is free software: you can use, study, share and change it under the [GNU Affero General Public License, version 3 only](LICENSE). If you share a changed version, or run one for others over a network, you have to publish its source under the same licence. The name and the icon are not part of the licence; see [TRADEMARKS.md](TRADEMARKS.md). Copyright © 2026 qwerpik.
