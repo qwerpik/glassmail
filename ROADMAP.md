@@ -109,7 +109,7 @@ The liquid-glass look is replaced (glass's own items under Design polish are dro
 
 ## Release
 
-- [ ] Choose a licence (MIT/Apache-2.0 or GPL-3.0)
+- [x] Licence: AGPL-3.0-only, with the name and icon kept for the project (`TRADEMARKS.md`)
 - [x] CI: build, `clippy`, tests on every push (`.github/workflows/ci.yml`; runs once the repository is pushed)
 - [ ] Packages: AUR (`glassmail-bin`), Flatpak, AppImage (an Arch PKGBUILD that builds from git is in `packaging/arch`)
 - [ ] Screenshots and a short launch video for the README
