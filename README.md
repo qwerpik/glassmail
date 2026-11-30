@@ -46,6 +46,8 @@ While writing, Ctrl+Enter sends and Esc closes, keeping the draft in Drafts. To,
 
 Search takes words (the start of a word is enough, accents don't matter) and these filters: `from:anna`, `to:`, `subject:`, `has:attachment`, `is:unread`, `is:flagged`, `after:2026-10`, `before:2026-10-15`. It looks in the folder you're in; `in:all` (or the All folders chip) looks in every folder of the account, and `in:sent` in one other folder. Results from another folder carry its name.
 
+glassmail speaks English and Polish: Settings (`,`), Look, Language follows the system or picks one.
+
 HTML mail is shown in a sandboxed frame without scripts. Pictures sent inside a message show; pictures from the internet stay blocked until you allow them for the message or the sender.
 
 For development, `GLASSMAIL_MAILDIR=/path` reads a Maildir as it is (no setup, no fetching), and `GLASSMAIL_CONFIG_DIR` / `GLASSMAIL_DATA_DIR` move the settings and the store.

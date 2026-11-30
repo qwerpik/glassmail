@@ -28,17 +28,18 @@ pub fn init() {
 /// Applies the language from Settings; true when the window must be drawn
 /// again (it changed).
 pub fn apply(choice: Language) -> bool {
-    if let Some(s) = storage() {
-        let _ = s.set_item(STORED, match choice {
-            Language::Auto => "auto",
-            Language::En => "en",
-            Language::Pl => "pl",
-        });
-    }
+    let value = match choice {
+        Language::Auto => "auto",
+        Language::En => "en",
+        Language::Pl => "pl",
+    };
+    // Without storage a reload would start in the old language again (and
+    // again), so the window is only drawn again when the choice was kept.
+    let kept = storage().is_some_and(|s| s.set_item(STORED, value).is_ok() && s.get_item(STORED).ok().flatten().as_deref() == Some(value));
     let polish = resolve(choice);
     let changed = polish != POLISH.load(Ordering::Relaxed);
     set(polish);
-    changed
+    changed && kept
 }
 
 pub fn polish() -> bool {
@@ -235,6 +236,11 @@ fn pl(en: &str) -> Option<&'static str> {
             "Szukaj w tym folderze; from:, has:attachment, after: i before: zawężają wyniki, in:all szuka we wszystkich folderach"
         }
         "Show only" => "Pokaż tylko",
+        "All inboxes" => "Wszystkie skrzynki",
+        "Open folders" => "Otwórz foldery",
+        "Back to messages" => "Wróć do wiadomości",
+        "Close folders" => "Zamknij foldery",
+        "Save attachment" => "Zapisz załącznik",
         "Unread" => "Nieprzeczytane",
         "Flagged" => "Z flagą",
         "Attachments" => "Załączniki",

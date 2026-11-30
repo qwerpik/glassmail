@@ -9,6 +9,7 @@ use web_sys::{Element, HtmlElement, HtmlIFrameElement, MouseEvent};
 
 use crate::api::{self, Desktop, Draft, Full, MailStatus, MarkRead, PicturePolicy, Settings, Summary, Theme};
 use crate::compose::Compose;
+use crate::i18n::{self, t, tf};
 use crate::keys::{self, Action};
 use crate::mobile::{self, Navigation, Pane};
 use crate::onboarding::Onboarding;
@@ -110,7 +111,7 @@ fn account_switcher(
     let next = move || keys::show(&keymap.with(|m| keys::key_of(m, Action::NextAccount)));
     view! {
         <div class="gm-switcher">
-            <div class="gm-switcher__row" role="tablist" aria-label="Accounts">
+            <div class="gm-switcher__row" role="tablist" aria-label=t("Accounts")>
                 {
                     let unread: usize = list.iter().flat_map(|b| b.folders.iter()).filter(|f| f.name == "Inbox").map(|f| f.unread).sum();
                     let on = move || here.with(|h| h == ALL);
@@ -119,7 +120,7 @@ fn account_switcher(
                             class="gm-switcher__account gm-switcher__all"
                             role="tab"
                             aria-selected=move || on().to_string()
-                            aria-label=format!("{}, {unread}", account_name(ALL))
+                            aria-label=tf("{}, {} unread", &[&account_name(ALL), &unread])
                             data-tip=format!("{} (Ctrl+0)", account_name(ALL))
                             on:click=move |_| switch_to(ALL.to_string())
                         >
@@ -142,7 +143,7 @@ fn account_switcher(
                             let address = address.clone();
                             move || if i < 9 { format!("{address} (Ctrl+{})", i + 1) } else { address.clone() }
                         };
-                        let label = if unread > 0 { format!("{address}, {unread} unread") } else { address.clone() };
+                        let label = if unread > 0 { tf("{}, {} unread", &[&address, &unread]) } else { address.clone() };
                         view! {
                             <button
                                 class="gm-switcher__account"
@@ -161,18 +162,18 @@ fn account_switcher(
                         }
                     })
                     .collect_view()}
-                <button class="gm-switcher__account gm-switcher__add" aria-label="Add an account" data-tip="Add an account" on:click=move |_| add()>
+                <button class="gm-switcher__account gm-switcher__add" aria-label=t("Add an account") data-tip=t("Add an account") on:click=move |_| add()>
                     {icon("add")}
                 </button>
             </div>
-            <p class="gm-sidebar__account" data-tip=move || format!("Next account ({})", next())>{move || account_name(&here.get())}</p>
+            <p class="gm-sidebar__account" data-tip=move || tf("Next account ({})", &[&next()])>{move || account_name(&here.get())}</p>
         </div>
     }
 }
 
 /// An account as shown: its address, or "All inboxes" for every account.
 fn account_name(account: &str) -> String {
-    if account == ALL { "All inboxes".to_string() } else { account.to_string() }
+    if account == ALL { t("All inboxes").to_string() } else { account.to_string() }
 }
 
 /// Every account's folders as one list (for the unified view): Inbox,
@@ -193,9 +194,9 @@ fn every_account(list: Vec<api::Mailbox>) -> api::Mailbox {
 
 fn greeting() -> &'static str {
     match js_sys::Date::new_0().get_hours() {
-        5..=11 => "Good morning",
-        12..=17 => "Good afternoon",
-        _ => "Good evening",
+        5..=11 => t("Good morning"),
+        12..=17 => t("Good afternoon"),
+        _ => t("Good evening"),
     }
 }
 
@@ -280,7 +281,7 @@ fn problem(message: String) -> impl IntoView {
     view! {
         <div class="gm-onboard">
             <section class="gm-card" role="alert">
-                <h2>"glassmail can’t start"</h2>
+                <h2>{t("glassmail can’t start")}</h2>
                 <p>{message}</p>
             </section>
         </div>
@@ -419,6 +420,11 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
         if !old.is_empty() {
             forget_old_picture_senders();
         }
+        // config.toml decides the language; the stored copy only speeds up the first frame.
+        if i18n::apply(s.look.language) {
+            let _ = window().location().reload();
+            return;
+        }
         settings.set(Some(s));
     });
     let keymap = Memo::new(move |_| settings.with(|s| keys::keymap(&s.as_ref().map(|s| s.keys.clone()).unwrap_or_default())));
@@ -529,7 +535,9 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
         id
     });
 
+    // Messages from the backend come in English; known ones show in the interface's language.
     let show = move |text: String, action: Option<ToastAction>| {
+        let text = i18n::said(&text);
         let serial = toasts.get_value() + 1;
         toasts.set_value(serial);
         toast.set(Some(Toast { serial, text, action }));
@@ -669,7 +677,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                     if place.get_untracked() == m.from {
                         selected.set(m.ids.first().cloned());
                     }
-                    show("Moved back".into(), None);
+                    show(t("Moved back").into(), None);
                     refresh();
                 }
                 Err(e) => show(e, None),
@@ -681,7 +689,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
     let archive = move || move_current(if in_folder("Archive") { "Inbox" } else { "Archive" }.into());
     let trash = move || {
         if in_folder("Trash") {
-            show("It’s already in Trash. Empty Trash deletes it for good.".into(), None);
+            show(t("It’s already in Trash. Empty Trash deletes it for good.").into(), None);
         } else {
             move_current("Trash".into());
         }
@@ -936,22 +944,19 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
 
     let subtitle = move || {
         if !query.with(|q| q.trim().is_empty()) {
-            return match rows.with(Vec::len) {
-                1 => "1 result".to_string(),
-                n => format!("{n} results"),
-            };
+            return count(rows.with(Vec::len), "result");
         }
         let (total, unread) = all.with(|l| (l.len(), l.iter().filter(|m| m.unread).count()));
         match unread {
-            0 => format!("{total} messages"),
-            n => format!("{n} unread of {total}"),
+            0 => count(total, "message"),
+            n => tf("{} unread of {}", &[&n, &total]),
         }
     };
     let foot = move || match status.get() {
-        Some(MailStatus::Checking) => "Checking for mail…".into(),
-        Some(MailStatus::Done { at, .. }) => format!("Updated {at}"),
-        Some(MailStatus::Error { message }) => message,
-        None => updated.get().map(|t| format!("Updated {t}")).unwrap_or_default(),
+        Some(MailStatus::Checking) => t("Checking for mail…").into(),
+        Some(MailStatus::Done { at, .. }) => tf("Updated {}", &[&at]),
+        Some(MailStatus::Error { message }) => i18n::said(&message),
+        None => updated.get().map(|at| tf("Updated {}", &[&at])).unwrap_or_default(),
     };
     let emptiable = move || place.with(|p| p.account != ALL && (p.folder == "Trash" || p.folder == "Junk")) && !all.with(Vec::is_empty);
     // The visible slice of the list, with each row's place in the whole list.
@@ -969,48 +974,48 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
         let flagged = move || current.with(|c| c.as_ref().is_some_and(|r| r.flagged));
         view! {
             <div class="gm-dock">
-                <div class="gm-actions" role="toolbar" aria-label="Message actions">
+                <div class="gm-actions" role="toolbar" aria-label=t("Message actions")>
                     {move || (!here("Drafts")).then(|| view! {
-                        <button aria-label="Reply to all" data-tip=move || format!("Reply to all ({})", key(Action::ReplyAll)) on:click=move |_| answer("all")>
+                        <button aria-label=t("Reply to all") data-tip=move || tf("Reply to all ({})", &[&key(Action::ReplyAll)]) on:click=move |_| answer("all")>
                             {icon("reply_all")}
                         </button>
-                        <button aria-label="Forward" data-tip=move || format!("Forward ({})", key(Action::Forward)) on:click=move |_| answer("forward")>
+                        <button aria-label=t("Forward") data-tip=move || tf("Forward ({})", &[&key(Action::Forward)]) on:click=move |_| answer("forward")>
                             {icon("forward")}
                         </button>
                         <span class="gm-actions__sep"></span>
                     })}
                     <button
-                        aria-label=move || if unread() { "Mark as read" } else { "Mark as unread" }
-                        data-tip=move || format!("{} ({})", if unread() { "Mark as read" } else { "Mark as unread" }, key(Action::Unread))
+                        aria-label=move || if unread() { t("Mark as read") } else { t("Mark as unread") }
+                        data-tip=move || format!("{} ({})", if unread() { t("Mark as read") } else { t("Mark as unread") }, key(Action::Unread))
                         on:click=move |_| toggle_unread()
                     >
                         {move || icon(if unread() { "mark_email_read" } else { "mark_email_unread" })}
                     </button>
                     <button
-                        aria-label="Flag"
+                        aria-label=t("Flag")
                         aria-pressed=move || flagged().to_string()
-                        data-tip=move || format!("{} ({})", if flagged() { "Remove flag" } else { "Flag" }, key(Action::Flag))
+                        data-tip=move || format!("{} ({})", if flagged() { t("Remove flag") } else { t("Flag") }, key(Action::Flag))
                         on:click=move |_| toggle_flag()
                     >
                         <span class="gm-ico" inner_html=move || if flagged() { icons::filled("flag") } else { icons::svg("flag") }></span>
                     </button>
                     <span class="gm-actions__sep"></span>
                     <button
-                        aria-label=move || if here("Archive") { "Move to Inbox" } else { "Archive" }
-                        data-tip=move || format!("{} ({})", if here("Archive") { "Move to Inbox" } else { "Archive" }, key(Action::Archive))
+                        aria-label=move || if here("Archive") { t("Move to Inbox") } else { t("Archive") }
+                        data-tip=move || format!("{} ({})", if here("Archive") { t("Move to Inbox") } else { t("Archive") }, key(Action::Archive))
                         on:click=move |_| archive()
                     >
                         {move || icon(if here("Archive") { "inbox" } else { "archive" })}
                     </button>
-                    <button aria-label="Move to Trash" data-tip=move || format!("Move to Trash ({})", key(Action::Delete)) on:click=move |_| trash()>
+                    <button aria-label=t("Move to Trash") data-tip=move || format!("{} ({})", t("Move to Trash"), key(Action::Delete)) on:click=move |_| trash()>
                         {icon("delete")}
                     </button>
-                    <button aria-label="Move to a folder" data-tip=move || format!("Move to a folder ({})", key(Action::Move)) on:click=move |_| picker.set(true)>
+                    <button aria-label=t("Move to a folder") data-tip=move || format!("{} ({})", t("Move to a folder"), key(Action::Move)) on:click=move |_| picker.set(true)>
                         {icon("drive_file_move")}
                     </button>
                     <button
-                        aria-label=move || if here("Junk") { "Not junk" } else { "Junk" }
-                        data-tip=move || format!("{} ({})", if here("Junk") { "Not junk" } else { "Junk" }, key(Action::Junk))
+                        aria-label=move || if here("Junk") { t("Not junk") } else { t("Junk") }
+                        data-tip=move || format!("{} ({})", if here("Junk") { t("Not junk") } else { t("Junk") }, key(Action::Junk))
                         on:click=move |_| junk()
                     >
                         {move || icon(if here("Junk") { "inbox" } else { "report" })}
@@ -1018,8 +1023,8 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                     {move || (has_html.get() && dark.get()).then(|| view! {
                         <span class="gm-actions__sep"></span>
                         <button
-                            aria-label=move || if original_colors.get() { "Match the dark look" } else { "Show original colours" }
-                            data-tip=move || if original_colors.get() { "Match the dark look" } else { "Show original colours" }
+                            aria-label=move || if original_colors.get() { t("Match the dark look") } else { t("Show original colours") }
+                            data-tip=move || if original_colors.get() { t("Match the dark look") } else { t("Show original colours") }
                             on:click=move |_| original_colors.update(|o| *o = !*o)
                         >
                             {move || icon(if original_colors.get() { "dark_mode" } else { "light_mode" })}
@@ -1028,14 +1033,14 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                 </div>
                 {move || if here("Drafts") {
                     view! {
-                        <button class="gm-fab" aria-label="Carry on writing" data-tip=move || format!("Carry on writing ({})", key(Action::Compose)) on:click=move |_| write()>
+                        <button class="gm-fab" aria-label=t("Carry on writing") data-tip=move || tf("Carry on writing ({})", &[&key(Action::Compose)]) on:click=move |_| write()>
                             {icon("edit")}
                         </button>
                     }
                     .into_any()
                 } else {
                     view! {
-                        <button class="gm-fab" aria-label="Reply" data-tip=move || format!("Reply ({})", key(Action::Reply)) on:click=move |_| answer("reply")>
+                        <button class="gm-fab" aria-label=t("Reply") data-tip=move || tf("Reply ({})", &[&key(Action::Reply)]) on:click=move |_| answer("reply")>
                             {icon("reply")}
                         </button>
                     }
@@ -1064,7 +1069,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
             match api::empty_folder(p.account, p.folder.clone()).await {
                 Ok(n) => {
                     selected.set(None);
-                    show(format!("Deleted {} from {} for good", count(n, "message"), p.folder), None);
+                    show(tf("Deleted {} from {} for good", &[&count(n, "message"), &i18n::folder(&p.folder)]), None);
                     refresh();
                 }
                 Err(e) => show(e, None),
@@ -1083,16 +1088,16 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
             class:is-phone-composing=move || compose.with(Option::is_some)
         >
             <div class="gm-phone-only gm-phone-scrim" aria-hidden="true" on:click=move |_| phone.back(Pane::Folders)></div>
-            <nav class="gm-sidebar" id="gm-folders" aria-label="Folders"
+            <nav class="gm-sidebar" id="gm-folders" aria-label=t("Folders")
                 role=move || drawer_modal().then_some("dialog")
                 aria-modal=move || drawer_modal().then_some("true")
             >
                 <button class="gm-icon-btn gm-phone-only gm-phone-drawer-close" node_ref=close_folders
-                    aria-label="Close folders" on:click=move |_| phone.back(Pane::Folders)>{icon("close")}</button>
+                    aria-label=t("Close folders") on:click=move |_| phone.back(Pane::Folders)>{icon("close")}</button>
                 {move || (!accounts.with(Vec::is_empty)).then(|| view! {
-                    <button class="gm-fab gm-fab--extended gm-compose-button" aria-label="New message" data-tip=move || format!("New message ({})", key(Action::Compose)) on:click=move |_| write()>
+                    <button class="gm-fab gm-fab--extended gm-compose-button" aria-label=t("New message") data-tip=move || tf("New message ({})", &[&key(Action::Compose)]) on:click=move |_| write()>
                         {icon("edit")}
-                        <span class="gm-fab__label">"New message"</span>
+                        <span class="gm-fab__label">{t("New message")}</span>
                     </button>
                 })}
                 {move || several.get().then(|| {
@@ -1110,13 +1115,13 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                             {shown.map(|b| {
                                 let account = b.account.clone();
                                 view! {
-                                    {b.error.map(|e| view! { <p class="gm-sidebar__foot">{e}</p> })}
+                                    {b.error.map(|e| view! { <p class="gm-sidebar__foot">{i18n::said(&e)}</p> })}
                                     {b.folders
                                         .into_iter()
                                         .map(|f| {
                                             let (account, name) = (account.clone(), f.name.clone());
                                             let hue = folder_hue(&f.name);
-                                            let label = if f.unread > 0 { format!("{}, {} unread", f.name, f.unread) } else { f.name.clone() };
+                                            let label = if f.unread > 0 { tf("{}, {} unread", &[&f.name, &f.unread]) } else { f.name.clone() };
                                             let here = Memo::new({
                                                 let (account, name) = (account.clone(), name.clone());
                                                 move |_| place.with(|p| p.account == account && p.folder == name)
@@ -1130,7 +1135,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                                                     on:click=move |_| pick(account.clone(), name.clone())
                                                 >
                                                     <span class="gm-folder__icon">{nav_icon(folder_icon(&f.name))}</span>
-                                                    <span class="gm-folder__name">{f.name}</span>
+                                                    <span class="gm-folder__name">{i18n::folder(&f.name)}</span>
                                                     {(f.unread > 0).then(|| view! { <span class="gm-folder__count">{f.unread}</span> })}
                                                 </button>
                                             }
@@ -1147,7 +1152,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                     <button
                         class="gm-sidebar__foot"
                         role="status"
-                        data-tip=move || format!("Check for mail now ({})", key(Action::CheckMail))
+                        data-tip=move || tf("Check for mail now ({})", &[&key(Action::CheckMail)])
                         on:click=move |_| spawn_local(api::check_mail())
                     >
                         {move || if matches!(status.get(), Some(MailStatus::Checking)) {
@@ -1159,8 +1164,8 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                     </button>
                     <button
                         class="gm-icon-btn"
-                        aria-label="Settings"
-                        data-tip=move || format!("Settings ({})", key(Action::Settings))
+                        aria-label=t("Settings")
+                        data-tip=move || tf("Settings ({})", &[&key(Action::Settings)])
                         on:click=move |_| run(Action::Settings)
                     >
                         {icon("settings")}
@@ -1169,7 +1174,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
             </nav>
 
             <main class="gm-content" inert=move || drawer_modal().then_some("")>
-                <section class="gm-list-pane" aria-label="Messages">
+                <section class="gm-list-pane" aria-label=t("Messages")>
                     <header class="gm-list-head">
                         {move || several.get().then(|| view! {
                             <p class="gm-list-account" data-tone=move || tone(&this_account.get())>{move || account_name(&this_account.get())}</p>
@@ -1177,32 +1182,32 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                         {move || place.with(|p| p.folder == "Inbox").then(|| view! { <p class="gm-greeting">{greeting()}</p> })}
                         <div class="gm-list-head__row">
                             <button class="gm-icon-btn gm-phone-only" node_ref=folder_menu
-                                aria-label="Open folders" aria-controls="gm-folders" aria-expanded=move || phone.is(Pane::Folders).to_string()
+                                aria-label=t("Open folders") aria-controls="gm-folders" aria-expanded=move || phone.is(Pane::Folders).to_string()
                                 on:click=move |_| phone.open(Pane::Folders)>{icon("menu")}</button>
-                            <h1 class="gm-list-title">{move || place.with(|p| p.folder.clone())}</h1>
+                            <h1 class="gm-list-title">{move || place.with(|p| i18n::folder(&p.folder))}</h1>
                             {move || emptiable().then(|| view! {
                                 <button class="gm-btn gm-btn--tonal gm-btn--small" on:click=move |_| confirm_empty.set(true)>
-                                    {move || format!("Empty {}", place.with(|p| p.folder.clone()))}
+                                    {move || tf("Empty {}", &[&place.with(|p| i18n::folder(&p.folder))])}
                                 </button>
                             })}
                         </div>
                         <p class="gm-list-sub">{subtitle}</p>
-                        {move || matches!(status.get(), Some(MailStatus::Checking)).then(|| view! { <div class="gm-wave" role="progressbar" aria-label="Checking for mail"></div> })}
+                        {move || matches!(status.get(), Some(MailStatus::Checking)).then(|| view! { <div class="gm-wave" role="progressbar" aria-label=t("Checking for mail")></div> })}
                         <label class="gm-search">
                             {icon("search")}
                             <input
                                 node_ref=search_box
                                 type="search"
-                                placeholder="Search"
-                                aria-label="Search this folder; from:, has:attachment, after: and before: narrow it down, in:all looks in every folder"
+                                placeholder=t("Search")
+                                aria-label=t("Search this folder; from:, has:attachment, after: and before: narrow it down, in:all looks in every folder")
                                 title="from:anna  to:  subject:  has:attachment  is:unread  is:flagged  after:2026-10  before:2026-10-15  in:all  in:sent"
                                 prop:value=move || query.get()
                                 on:input=move |ev| query.set(event_target_value(&ev))
                             />
                             <kbd>{move || key(Action::Search)}</kbd>
                         </label>
-                        <div class="gm-chips" role="group" aria-label="Show only">
-                            {[(search::FLAGS[0], "Unread", "mark_email_unread", 0), (search::FLAGS[1], "Flagged", "flag", 1), (search::FLAGS[2], "Attachments", "attach_file", 6), ("in:all", "All folders", "folder", 3)]
+                        <div class="gm-chips" role="group" aria-label=t("Show only")>
+                            {[(search::FLAGS[0], t("Unread"), "mark_email_unread", 0), (search::FLAGS[1], t("Flagged"), "flag", 1), (search::FLAGS[2], t("Attachments"), "attach_file", 6), ("in:all", t("All folders"), "folder", 3)]
                                 .into_iter()
                                 .map(|(flag, label, glyph, hue)| {
                                     let on = move || query.with(|q| q.split_whitespace().any(|t| t.eq_ignore_ascii_case(flag)));
@@ -1235,7 +1240,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                         node_ref=list_box
                         role="listbox"
                         tabindex="0"
-                        aria-label=move || format!("Messages in {}", place.with(|p| p.folder.clone()))
+                        aria-label=move || tf("Messages in {}", &[&place.with(|p| p.folder.clone())])
                         aria-activedescendant=move || selected.get().map(|id| format!("row-{id}"))
                         on:scroll=move |_| {
                         if let Some(el) = list_box.get_untracked() {
@@ -1243,13 +1248,13 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                         }
                     }>
                         {move || match messages.get() {
-                            None => view! { <p class="gm-empty"><span class="gm-loader gm-loader--large" aria-hidden="true"></span>"Loading…"</p> }.into_any(),
-                            Some((_, Err(e))) => view! { <p class="gm-empty">{e}</p> }.into_any(),
+                            None => view! { <p class="gm-empty"><span class="gm-loader gm-loader--large" aria-hidden="true"></span>{t("Loading…")}</p> }.into_any(),
+                            Some((_, Err(e))) => view! { <p class="gm-empty">{i18n::said(&e)}</p> }.into_any(),
                             Some(_) if rows.with(Vec::is_empty) => {
                                 let text = if query.with(|q| q.trim().is_empty()) {
-                                    "This folder is empty".to_string()
+                                    t("This folder is empty").to_string()
                                 } else {
-                                    format!("Nothing matches “{}”", query.get_untracked().trim())
+                                    tf("Nothing matches “{}”", &[&query.get_untracked().trim()])
                                 };
                                 view! { <p class="gm-empty">{text}</p> }.into_any()
                             }
@@ -1266,15 +1271,15 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                         }}
                     </div>
                     {move || (!accounts.with(Vec::is_empty)).then(|| view! {
-                        <button class="gm-fab gm-phone-only gm-phone-compose" aria-label="New message" on:click=move |_| write()>{icon("edit")}</button>
+                        <button class="gm-fab gm-phone-only gm-phone-compose" aria-label=t("New message") on:click=move |_| write()>{icon("edit")}</button>
                     })}
                 </section>
 
                 <div class="gm-pane">
                     <div class="gm-phone-only gm-phone-reader-bar">
-                        <button class="gm-icon-btn" aria-label="Back to messages" on:click=move |_| phone.back(Pane::Message)>{icon("arrow_back")}</button>
+                        <button class="gm-icon-btn" aria-label=t("Back to messages") on:click=move |_| phone.back(Pane::Message)>{icon("arrow_back")}</button>
                     </div>
-                    <article class="gm-reader" aria-label="Message">
+                    <article class="gm-reader" aria-label=t("Message")>
                         {move || {
                             if selected.get().is_none() {
                                 return empty_reader(keymap).into_any();
@@ -1286,7 +1291,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                             view! {
                                 <header class="gm-reader__head" data-tone=tone(&sender)>
                                     <h2 class="gm-reader__subject" class=("is-empty", no_subject)>
-                                        {subject.unwrap_or_else(|| "No subject".into())}
+                                        {subject.unwrap_or_else(|| t("No subject").into())}
                                     </h2>
                                     {move || (!single.get()).then(|| view! {
                                         <p class="gm-reader__count">{move || count(cards().len(), "message")}</p>
@@ -1333,12 +1338,12 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
             });
             view! {
                 <div class="gm-sheet-backdrop" on:click=move |_| confirm_empty.set(false)></div>
-                <section class="gm-confirm gm-card" role="alertdialog" aria-modal="true" aria-label=format!("Empty {f}")>
-                    <h2>{format!("Empty {f}?")}</h2>
-                    <p>{format!("{} will be deleted for good. This can’t be undone.", count(n, "message"))}</p>
+                <section class="gm-confirm gm-card" role="alertdialog" aria-modal="true" aria-label=tf("Empty {}", &[&i18n::folder(&f)])>
+                    <h2>{tf("Empty {}?", &[&i18n::folder(&f)])}</h2>
+                    <p>{tf("{} will be deleted for good. This can’t be undone.", &[&count(n, "message")])}</p>
                     <div class="gm-card__actions">
-                        <button class="gm-btn" node_ref=cancel on:click=move |_| confirm_empty.set(false)>"Cancel"</button>
-                        <button class="gm-btn gm-btn--danger" on:click=move |_| empty_now()>"Delete for good"</button>
+                        <button class="gm-btn" node_ref=cancel on:click=move |_| confirm_empty.set(false)>{t("Cancel")}</button>
+                        <button class="gm-btn gm-btn--danger" on:click=move |_| empty_now()>{t("Delete for good")}</button>
                     </div>
                 </section>
             }
@@ -1349,7 +1354,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                 <span>{t.text}</span>
                 {t.action.map(|a| match a {
                     ToastAction::Undo(_) => view! {
-                        <button on:click=move |_| undo()>{move || format!("Undo ({})", key(Action::Undo))}</button>
+                        <button on:click=move |_| undo()>{move || tf("Undo ({})", &[&key(Action::Undo)])}</button>
                     }
                     .into_any(),
                     ToastAction::Reveal(path) => view! {
@@ -1358,7 +1363,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                             spawn_local(async move {
                                 let _ = api::reveal(path).await;
                             });
-                        }>"Show"</button>
+                        }>{i18n::t("Show")}</button>
                     }
                     .into_any(),
                 })}
@@ -1431,9 +1436,9 @@ fn card(r: Reader, m: Summary, single: Signal<bool>, expanded: RwSignal<HashSet<
             <button class="gm-msg__head" disabled=move || single.get() on:click=toggle>
                 {avatar(&m.from)}
                 <span class="gm-msg__from">{m.from}</span>
-                {elsewhere.map(|f| view! { <span class="gm-msg__folder">{f}</span> })}
+                {elsewhere.map(|f| view! { <span class="gm-msg__folder">{i18n::folder(&f)}</span> })}
                 {move || (!is_open.get()).then(|| view! { <span class="gm-msg__snippet">{snippet.clone()}</span> })}
-                <time class="gm-msg__date">{m.date}</time>
+                <time class="gm-msg__date">{i18n::date(&m.date)}</time>
             </button>
             {move || match full.get() {
                 Some(Some(Ok(f))) if is_open.get() => message(r, f, account.clone(), folder.clone()).into_any(),
@@ -1495,8 +1500,8 @@ fn message(r: Reader, m: Full, account: String, folder: String) -> impl IntoView
             spawn_local(async move {
                 match api::save_attachment(a, f, id, index).await {
                     Ok(Some(saved)) => match saved.download_path {
-                        Some(path) => r.tell.run((format!("Saved {} to Downloads", saved.name), Some(ToastAction::Reveal(path)))),
-                        None => tell(format!("Saved {}", saved.name)),
+                        Some(path) => r.tell.run((tf("Saved {} to Downloads", &[&saved.name]), Some(ToastAction::Reveal(path)))),
+                        None => tell(tf("Saved {} to Downloads", &[&saved.name])),
                     },
                     Ok(None) => {}
                     Err(e) => tell(e),
@@ -1514,7 +1519,7 @@ fn message(r: Reader, m: Full, account: String, folder: String) -> impl IntoView
                     class="gm-reader__frame"
                     class=("is-dark", move || r.dark.get() && !r.original_colors.get())
                     sandbox="allow-same-origin"
-                    title="Message body"
+                    title=t("Message body")
                     srcdoc=move || {
                         let adapt = if r.dark.get() && !r.original_colors.get() { FRAME_DARK } else { "" };
                         format!("{}{adapt}{html}", frame_head(pictures()))
@@ -1531,35 +1536,35 @@ fn message(r: Reader, m: Full, account: String, folder: String) -> impl IntoView
         }
         (None, Some(text)) if !text.trim().is_empty() => view! { <div class="gm-reader__text">{linkify(&text, open_link)}</div> }.into_any(),
         _ if encrypted => view! {
-            <p class="gm-reader__none">"This message is encrypted with OpenPGP. glassmail can’t open encrypted mail yet."</p>
+            <p class="gm-reader__none">{t("This message is encrypted with OpenPGP. glassmail can’t open encrypted mail yet.")}</p>
         }
         .into_any(),
-        _ => view! { <p class="gm-reader__none">"This message has no text"</p> }.into_any(),
+        _ => view! { <p class="gm-reader__none">{t("This message has no text")}</p> }.into_any(),
     };
 
     view! {
         <div class="gm-msg__meta">
             {address.map(|a| view! { <span>{a}</span> })}
-            {(!m.to.is_empty()).then(|| view! { <span>"to "{m.to}</span> })}
-            {(!m.cc.is_empty()).then(|| view! { <span>"cc "{m.cc}</span> })}
-            <time class="gm-reader__date">{m.date}</time>
+            {(!m.to.is_empty()).then(|| view! { <span>{t("to ")}{m.to}</span> })}
+            {(!m.cc.is_empty()).then(|| view! { <span>{t("cc ")}{m.cc}</span> })}
+            <time class="gm-reader__date">{i18n::date(&m.date)}</time>
         </div>
         {(!m.attachments.is_empty()).then(|| view! {
-            <ul class="gm-attachments" aria-label="Attachments">
+            <ul class="gm-attachments" aria-label=t("Attachments")>
                 {m.attachments
                     .into_iter()
                     .map(|a| {
                         let index = a.index;
-                        let save_label = format!("Save {} to Downloads", a.name);
+                        let save_label = tf("Save {} to Downloads", &[&a.name]);
                         let (open_attachment, save_attachment) = (open_attachment.clone(), save_attachment.clone());
                         view! {
                             <li>
-                                <button class="gm-attachment" data-tip="Open" on:click=move |_| open_attachment(index)>
+                                <button class="gm-attachment" data-tip=t("Open") on:click=move |_| open_attachment(index)>
                                     {icon("attach_file")}
                                     <span>{a.name}</span>
                                     <span class="gm-attachments__size">{size(a.size)}</span>
                                 </button>
-                                <button class="gm-attachment__save" aria-label=save_label data-tip="Save attachment" on:click=move |_| save_attachment(index)>
+                                <button class="gm-attachment__save" aria-label=save_label data-tip=t("Save attachment") on:click=move |_| save_attachment(index)>
                                     {icon("download")}
                                 </button>
                             </li>
@@ -1574,10 +1579,10 @@ fn message(r: Reader, m: Full, account: String, folder: String) -> impl IntoView
             view! {
                 <div class="gm-pictures" role="status">
                     {icon("hide_image")}
-                    <p>"Pictures from the internet are blocked, so the sender can’t tell when you open this."</p>
-                    <button on:click=move |_| r.allowed.update(|a| a.push(id.clone()))>"Load pictures"</button>
+                    <p>{t("Pictures from the internet are blocked, so the sender can’t tell when you open this.")}</p>
+                    <button on:click=move |_| r.allowed.update(|a| a.push(id.clone()))>{t("Load pictures")}</button>
                     {(!key.is_empty()).then(|| {
-                        let label = format!("Always for {key}");
+                        let label = tf("Always for {}", &[&key]);
                         view! {
                             <button on:click=move |_| {
                                 let address = key.clone();
@@ -1634,13 +1639,13 @@ fn folder_picker(
     };
     view! {
         <div class="gm-sheet-backdrop" on:click=move |_| open.set(false)></div>
-        <section class="gm-picker gm-card" role="dialog" aria-modal="true" aria-label="Move to a folder">
-            <h2>"Move to"</h2>
+        <section class="gm-picker gm-card" role="dialog" aria-modal="true" aria-label=t("Move to a folder")>
+            <h2>{t("Move to")}</h2>
             <label class="gm-field">
-                <span>"Folder"</span>
+                <span>{t("Folder")}</span>
                 <input
                     node_ref=input
-                    placeholder="Type to find or make a folder"
+                    placeholder=t("Type to find or make a folder")
                     prop:value=move || filter.get()
                     on:input=move |ev| filter.set(event_target_value(&ev))
                     on:keydown=move |ev| {
@@ -1658,7 +1663,7 @@ fn folder_picker(
                     .get()
                     .into_iter()
                     .map(|(name, new)| {
-                        let label = if new { format!("New folder “{name}”") } else { name.clone() };
+                        let label = if new { tf("New folder “{}”", &[&name]) } else { i18n::folder(&name) };
                         view! {
                             <li>
                                 <button class="gm-folder" on:click=move |_| pick(name.clone())>
@@ -1685,7 +1690,7 @@ fn row(i: usize, r: Row, selected: RwSignal<Option<String>>, open: impl Fn(&Row)
     let m = r.lead.clone();
     let no_subject = m.subject.is_none();
     let n = r.ids.len();
-    let label = format!("{n} messages");
+    let label = count(n, "message");
     let (unread, flagged) = (r.unread, r.flagged);
     view! {
         <div
@@ -1698,7 +1703,7 @@ fn row(i: usize, r: Row, selected: RwSignal<Option<String>>, open: impl Fn(&Row)
             on:click=move |_| open(&r)
         >
             {avatar(&m.from)}
-            <span class="gm-sr">{[unread.then_some("Unread"), flagged.then_some("Flagged"), m.attachment.then_some("With attachments"), elsewhere.as_deref().map(|_| "In another folder")].into_iter().flatten().collect::<Vec<_>>().join(", ")}</span>
+            <span class="gm-sr">{[unread.then_some(t("Unread")), flagged.then_some(t("Flagged")), m.attachment.then_some(t("With attachments")), elsewhere.as_deref().map(|_| t("In another folder"))].into_iter().flatten().collect::<Vec<_>>().join(", ")}</span>
             <span class="gm-row__from">
                 <span class="gm-row__name">{m.from}</span>
                 {(n > 1).then(|| view! { <span class="gm-row__count" title=label>{n}</span> })}
@@ -1706,12 +1711,12 @@ fn row(i: usize, r: Row, selected: RwSignal<Option<String>>, open: impl Fn(&Row)
             <span class="gm-row__date">
                 {whose.map(|a| view! { <span class="gm-row__folder" data-tone=whose_tone>{a}</span> })}
                 {elsewhere.map(|f| view! { <span class="gm-row__folder" data-hue=folder_hue(&f)>{f.clone()}</span> })}
-                {m.attachment.then(|| view! { <span class="gm-row__mark" title="Has attachments">{icon("attach_file")}</span> })}
-                {flagged.then(|| view! { <span class="gm-row__flag" title="Flagged"><span class="gm-ico" inner_html=icons::filled("flag")></span></span> })}
-                {m.date}
+                {m.attachment.then(|| view! { <span class="gm-row__mark" title=t("Has attachments")>{icon("attach_file")}</span> })}
+                {flagged.then(|| view! { <span class="gm-row__flag" title=t("Flagged")><span class="gm-ico" inner_html=icons::filled("flag")></span></span> })}
+                {i18n::date(&m.date)}
             </span>
             <span class="gm-row__subject" class=("is-empty", no_subject)>
-                {m.subject.unwrap_or_else(|| "No subject".into())}
+                {m.subject.unwrap_or_else(|| t("No subject").into())}
             </span>
             <span class="gm-row__snippet">{m.snippet}</span>
         </div>
@@ -1723,11 +1728,11 @@ fn empty_reader(keymap: Memo<Vec<(Action, String)>>) -> impl IntoView {
     view! {
         <div class="gm-reader__empty">
             <div class="gm-shapes" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
-            <p class="gm-reader__lead">"Pick a message to read it"</p>
+            <p class="gm-reader__lead">{t("Pick a message to read it")}</p>
             <p>
-                <kbd>{key(Action::Next)}</kbd>" and "<kbd>{key(Action::Previous)}</kbd>" move, "
-                <kbd>{key(Action::Compose)}</kbd>" writes, "<kbd>{key(Action::Reply)}</kbd>" replies, "
-                <kbd>{key(Action::Archive)}</kbd>" archives, "<kbd>{key(Action::Settings)}</kbd>" opens Settings."
+                <kbd>{key(Action::Next)}</kbd>{t(" and ")}<kbd>{key(Action::Previous)}</kbd>{t(" move, ")}
+                <kbd>{key(Action::Compose)}</kbd>{t(" writes, ")}<kbd>{key(Action::Reply)}</kbd>{t(" replies, ")}
+                <kbd>{key(Action::Archive)}</kbd>{t(" archives, ")}<kbd>{key(Action::Settings)}</kbd>{t(" opens Settings.")}
             </p>
         </div>
     }
@@ -1736,10 +1741,10 @@ fn empty_reader(keymap: Memo<Vec<(Action, String)>>) -> impl IntoView {
 /// The toast after a move: "Archived", "Moved 3 messages to Trash"…
 fn moved_text(to: &str, n: usize) -> String {
     match (to, n) {
-        ("Archive", 1) => "Archived".into(),
-        ("Archive", n) => format!("Archived {n} messages"),
-        (to, 1) => format!("Moved to {to}"),
-        (to, n) => format!("Moved {n} messages to {to}"),
+        ("Archive", 1) => t("Archived").into(),
+        ("Archive", n) => tf("Archived {}", &[&count(n, "message")]),
+        (to, 1) => tf("Moved to {}", &[&i18n::folder(to)]),
+        (to, n) => tf("Moved {} to {}", &[&count(n, "message"), &i18n::folder(to)]),
     }
 }
 
@@ -1854,5 +1859,5 @@ fn size(bytes: usize) -> String {
 }
 
 fn count(n: usize, word: &str) -> String {
-    if n == 1 { format!("1 {word}") } else { format!("{n} {word}s") }
+    i18n::count(n, word)
 }
