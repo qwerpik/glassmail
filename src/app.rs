@@ -10,6 +10,7 @@ use web_sys::{Element, HtmlElement, HtmlIFrameElement, MouseEvent};
 use crate::api::{self, Desktop, Draft, Full, MailStatus, MarkRead, PicturePolicy, Settings, Summary, Theme};
 use crate::compose::Compose;
 use crate::keys::{self, Action};
+use crate::mobile::{self, Navigation, Pane};
 use crate::onboarding::Onboarding;
 use crate::settings::SettingsSheet;
 use crate::{icons, search, tour};
@@ -225,7 +226,9 @@ pub fn App() -> impl IntoView {
                     on_done=move |_| {
                         set_up.set(true);
                         // After the mail window has laid out, so the tour can find its parts.
-                        set_timeout(move || tour.set(Some(0)), Duration::from_millis(600));
+                        if !mobile::narrow() {
+                            set_timeout(move || tour.set(Some(0)), Duration::from_millis(600));
+                        }
                     }
                 />
             }
@@ -327,6 +330,9 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
     let picker = RwSignal::new(false);
     let confirm_empty = RwSignal::new(false);
     let compose = RwSignal::new(None::<Draft>);
+    let phone = Navigation::new(move || compose.with_untracked(Option::is_some));
+    let folder_menu = NodeRef::<html::Button>::new();
+    let close_folders = NodeRef::<html::Button>::new();
     let dropped = RwSignal::new(Vec::<String>::new());
     let toast = RwSignal::new(None::<Toast>);
     let toasts = StoredValue::new(0u64);
@@ -527,6 +533,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
             fresh.set(ids_where(row, |m| m.unread));
         }
         selected.set(Some(row.lead.id.clone()));
+        phone.open(Pane::Message);
         if !row.unread {
             return;
         }
@@ -598,7 +605,10 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                 Ok(()) => {
                     match &neighbour {
                         Some(n) => open(n),
-                        None => selected.set(None),
+                        None => {
+                            selected.set(None);
+                            phone.back(Pane::Message);
+                        }
                     }
                     let text = moved_text(&to, moved.ids.len());
                     last_move.set(Some(moved.clone()));
@@ -639,7 +649,10 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
     let junk = move || move_current(if in_folder("Junk") { "Inbox" } else { "Junk" }.into());
 
     let start = move |draft: Result<Draft, String>| match draft {
-        Ok(d) => compose.set(Some(d)),
+        Ok(d) => {
+            phone.start_compose();
+            compose.set(Some(d));
+        }
         Err(e) => show(e, None),
     };
     // In Drafts the open draft carries on; anywhere else a new message starts.
@@ -669,6 +682,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
     };
     let compose_closed = Callback::new(move |said: Option<String>| {
         compose.set(None);
+        phone.finish_compose();
         if let Some(text) = said {
             show(text, None);
         }
@@ -684,6 +698,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
             match api::new_draft(p.account).await {
                 Ok(mut d) => {
                     d.attachments = paths;
+                    phone.start_compose();
                     compose.set(Some(d));
                 }
                 Err(e) => show(e, None),
@@ -692,6 +707,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
     });
 
     let pick = move |account: String, name: String| {
+        phone.back(Pane::Folders);
         if place.with_untracked(|p| p.account == account && p.folder == name) {
             return;
         }
@@ -790,6 +806,11 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
         if ev.ctrl_key() || ev.alt_key() || ev.meta_key() || settings_open.get_untracked() || compose.with_untracked(Option::is_some) {
             return;
         }
+        if ev.key() == "Escape" && mobile::narrow() && phone.is(Pane::Folders) {
+            ev.prevent_default();
+            phone.back(Pane::Folders);
+            return;
+        }
         if picker.get_untracked() || confirm_empty.get_untracked() {
             if ev.key() == "Escape" {
                 ev.prevent_default();
@@ -839,9 +860,20 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
         }
     };
     Effect::new(move |_| {
-        if list_box.get().is_some() {
-            measure();
+        if !phone.is(Pane::Message) && list_box.get().is_some() {
+            request_animation_frame(measure);
         }
+    });
+    Effect::new(move |previous: Option<bool>| {
+        let open = phone.is(Pane::Folders);
+        if previous.is_some_and(|was| was != open) && mobile::narrow() {
+            request_animation_frame(move || {
+                if let Some(button) = if open { close_folders.get_untracked() } else { folder_menu.get_untracked() } {
+                    let _ = button.focus();
+                }
+            });
+        }
+        open
     });
     let resize_listener = window_event_listener(ev::resize, move |_| {
         viewport.update(|v| *v += 1);
@@ -997,10 +1029,24 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
             }
         });
     };
+    let drawer_modal = move || {
+        viewport.track();
+        phone.is(Pane::Folders) && mobile::narrow()
+    };
 
     view! {
-        <div class="gm-window">
-            <nav class="gm-sidebar" aria-label="Folders">
+        <div class="gm-window"
+            class:is-phone-reading=move || phone.is(Pane::Message)
+            class:is-phone-drawer=move || phone.is(Pane::Folders)
+            class:is-phone-composing=move || compose.with(Option::is_some)
+        >
+            <div class="gm-phone-only gm-phone-scrim" aria-hidden="true" on:click=move |_| phone.back(Pane::Folders)></div>
+            <nav class="gm-sidebar" id="gm-folders" aria-label="Folders"
+                role=move || drawer_modal().then_some("dialog")
+                aria-modal=move || drawer_modal().then_some("true")
+            >
+                <button class="gm-icon-btn gm-phone-only gm-phone-drawer-close" node_ref=close_folders
+                    aria-label="Close folders" on:click=move |_| phone.back(Pane::Folders)>{icon("close")}</button>
                 {move || (!accounts.with(Vec::is_empty)).then(|| view! {
                     <button class="gm-fab gm-fab--extended gm-compose-button" aria-label="New message" data-tip=move || format!("New message ({})", key(Action::Compose)) on:click=move |_| write()>
                         {icon("edit")}
@@ -1080,7 +1126,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                 </div>
             </nav>
 
-            <main class="gm-content">
+            <main class="gm-content" inert=move || drawer_modal().then_some("")>
                 <section class="gm-list-pane" aria-label="Messages">
                     <header class="gm-list-head">
                         {move || several.get().then(|| view! {
@@ -1088,6 +1134,9 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                         })}
                         {move || place.with(|p| p.folder == "Inbox").then(|| view! { <p class="gm-greeting">{greeting()}</p> })}
                         <div class="gm-list-head__row">
+                            <button class="gm-icon-btn gm-phone-only" node_ref=folder_menu
+                                aria-label="Open folders" aria-controls="gm-folders" aria-expanded=move || phone.is(Pane::Folders).to_string()
+                                on:click=move |_| phone.open(Pane::Folders)>{icon("menu")}</button>
                             <h1 class="gm-list-title">{move || place.with(|p| p.folder.clone())}</h1>
                             {move || emptiable().then(|| view! {
                                 <button class="gm-btn gm-btn--tonal gm-btn--small" on:click=move |_| confirm_empty.set(true)>
@@ -1174,9 +1223,15 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                             .into_any(),
                         }}
                     </div>
+                    {move || (!accounts.with(Vec::is_empty)).then(|| view! {
+                        <button class="gm-fab gm-phone-only gm-phone-compose" aria-label="New message" on:click=move |_| write()>{icon("edit")}</button>
+                    })}
                 </section>
 
                 <div class="gm-pane">
+                    <div class="gm-phone-only gm-phone-reader-bar">
+                        <button class="gm-icon-btn" aria-label="Back to messages" on:click=move |_| phone.back(Pane::Message)>{icon("arrow_back")}</button>
+                    </div>
                     <article class="gm-reader" aria-label="Message">
                         {move || {
                             if selected.get().is_none() {
@@ -1206,7 +1261,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                     </article>
                     {move || reading.get().then(toolbar)}
                     {move || compose.get().map(|d| view! {
-                        <Compose start=d accounts=accounts.get_untracked() dropped on_close=compose_closed />
+                        <Compose start=d accounts=accounts.get_untracked() dropped back=phone.compose_back on_close=compose_closed />
                     })}
                 </div>
             </main>
@@ -1396,10 +1451,11 @@ fn message(r: Reader, m: Full, account: String, folder: String) -> impl IntoView
             let (a, f, id) = (a.clone(), f.clone(), id.clone());
             spawn_local(async move {
                 match api::save_attachment(a, f, id, index).await {
-                    Ok(path) => {
-                        let name = path.rsplit('/').next().unwrap_or_default().to_string();
-                        r.tell.run((format!("Saved {name} to Downloads"), Some(ToastAction::Reveal(path))));
-                    }
+                    Ok(Some(saved)) => match saved.download_path {
+                        Some(path) => r.tell.run((format!("Saved {} to Downloads", saved.name), Some(ToastAction::Reveal(path)))),
+                        None => tell(format!("Saved {}", saved.name)),
+                    },
+                    Ok(None) => {}
                     Err(e) => tell(e),
                 }
             });
@@ -1460,7 +1516,7 @@ fn message(r: Reader, m: Full, account: String, folder: String) -> impl IntoView
                                     <span>{a.name}</span>
                                     <span class="gm-attachments__size">{size(a.size)}</span>
                                 </button>
-                                <button class="gm-attachment__save" aria-label=save_label data-tip="Save to Downloads" on:click=move |_| save_attachment(index)>
+                                <button class="gm-attachment__save" aria-label=save_label data-tip="Save attachment" on:click=move |_| save_attachment(index)>
                                     {icon("download")}
                                 </button>
                             </li>

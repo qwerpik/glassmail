@@ -4,6 +4,7 @@ mod compose;
 mod i18n;
 mod icons;
 mod keys;
+mod mobile;
 mod onboarding;
 mod search;
 mod settings;

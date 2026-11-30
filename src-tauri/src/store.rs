@@ -16,6 +16,12 @@ use mail_parser::MessageParser;
 
 static DELIVERED: AtomicU64 = AtomicU64::new(0);
 
+// Windows reserves ':' for alternate data streams. Keep Unix Maildir names as-is.
+#[cfg(windows)]
+pub const FLAG_SEPARATOR: &str = "!2,";
+#[cfg(not(windows))]
+pub const FLAG_SEPARATOR: &str = ":2,";
+
 pub fn ensure(dir: &Path) -> io::Result<()> {
     for sub in ["cur", "new", "tmp"] {
         fs::create_dir_all(dir.join(sub))?;
@@ -45,7 +51,7 @@ pub fn deliver(dir: &Path, raw: &[u8], flags: Option<&str>) -> io::Result<String
     fs::write(&tmp, raw)?;
     let target = match flags {
         None => dir.join("new").join(&base),
-        Some(f) => dir.join("cur").join(format!("{base}:2,{f}")),
+        Some(f) => dir.join("cur").join(format!("{base}{FLAG_SEPARATOR}{f}")),
     };
     fs::rename(tmp, target)?;
     Ok(base)

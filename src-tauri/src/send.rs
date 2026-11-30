@@ -20,18 +20,18 @@ use lettre::{
         Attachment, Mailbox, Mailboxes, MultiPart, SinglePart,
         header::{ContentType, HeaderName, HeaderValue},
     },
-    transport::smtp::authentication::Credentials,
+    transport::smtp::{authentication::Credentials, client::Tls},
 };
 use mail_parser::{MessageParser, MimeHeaders, PartType};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     config::{self, Account, Config, Security},
-    maildir, secrets,
+    maildir, secrets, tls,
 };
 
 /// Servers commonly refuse more than 25 MB; base64 makes files a third bigger.
-const MAX_ATTACHMENTS: u64 = 18 * 1024 * 1024;
+pub(crate) const MAX_ATTACHMENTS: u64 = 18 * 1024 * 1024;
 static MADE: AtomicU64 = AtomicU64::new(0);
 /// Kept in a draft's own copy, so carrying on with it still knows what it answers.
 const ORIGIN_HEADER: &str = "X-Glassmail-Origin";
@@ -224,12 +224,13 @@ pub fn test(account: &Account, password: &str) -> Result<String, String> {
 
 fn transport(account: &Account, password: &str) -> Result<SmtpTransport, String> {
     let smtp = &account.smtp;
-    let builder = match smtp.security {
-        Security::Tls => SmtpTransport::relay(&smtp.host),
-        Security::Starttls => SmtpTransport::starttls_relay(&smtp.host),
-    }
-    .map_err(|e| format!("Can't use {}: {e}", smtp.host))?;
-    Ok(builder
+    let parameters = tls::smtp_parameters(&smtp.host).map_err(|e| format!("Can't use {}: {e}", smtp.host))?;
+    let tls = match smtp.security {
+        Security::Tls => Tls::Wrapper(parameters),
+        Security::Starttls => Tls::Required(parameters),
+    };
+    Ok(SmtpTransport::builder_dangerous(&smtp.host)
+        .tls(tls)
         .port(smtp.port)
         .credentials(Credentials::new(account.username.clone(), password.to_string()))
         .timeout(Some(Duration::from_secs(30)))
@@ -633,7 +634,7 @@ fn extract_attachments(msg: &mail_parser::Message) -> Result<Vec<String>, String
     }
     let n = MADE.fetch_add(1, Ordering::Relaxed);
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or_default();
-    let dir = dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join(format!("glassmail/compose/{stamp}-{n}"));
+    let dir = config::cache_dir().join(format!("compose/{stamp}-{n}"));
     let mut out = Vec::new();
     for (i, part) in parts.into_iter().enumerate() {
         // Each file in its own folder, so two attachments can share a name.

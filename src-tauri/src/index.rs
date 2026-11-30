@@ -362,10 +362,12 @@ mod tests {
         for sub in ["cur", "new", "tmp"] {
             fs::create_dir_all(root.join(sub)).unwrap();
         }
-        let mail = |name: &str, text: &str| fs::write(root.join("cur").join(name), text).unwrap();
-        mail("1.a:2,S", "From: Zofia Łęcka <zofia@x.org>\nSubject: Plans\nDate: Mon, 12 Oct 2026 10:00:00 +0000\n\nLet's meet on Friday.");
-        mail("2.b:2,", "From: Bob <bob@y.org>\nSubject: Zofia's birthday\nDate: Tue, 20 Oct 2026 10:00:00 +0000\n\nCake?");
-        mail("3.c:2,", "From: Carl <carl@z.org>\nSubject: Notes\nDate: Wed, 21 Oct 2026 10:00:00 +0000\n\nAsk zofia about it.");
+        let sep = crate::store::FLAG_SEPARATOR;
+        let path = |name: &str, flags: &str| root.join("cur").join(format!("{name}{sep}{flags}"));
+        let mail = |name, flags, text: &str| fs::write(path(name, flags), text).unwrap();
+        mail("1.a", "S", "From: Zofia Łęcka <zofia@x.org>\nSubject: Plans\nDate: Mon, 12 Oct 2026 10:00:00 +0000\n\nLet's meet on Friday.");
+        mail("2.b", "", "From: Bob <bob@y.org>\nSubject: Zofia's birthday\nDate: Tue, 20 Oct 2026 10:00:00 +0000\n\nCake?");
+        mail("3.c", "", "From: Carl <carl@z.org>\nSubject: Notes\nDate: Wed, 21 Oct 2026 10:00:00 +0000\n\nAsk zofia about it.");
         let mut open = open_dir(&base.join("index")).unwrap();
         let mut found = |q: &str| -> Vec<String> {
             sync(&mut open, &root).unwrap();
@@ -377,7 +379,7 @@ mod tests {
         assert_eq!(found("is:unread zofia"), ["2.b", "3.c"]);
         assert_eq!(found("before:2026-10-20"), ["1.a"]);
         assert_eq!(found("from:bob"), ["2.b"]);
-        fs::remove_file(root.join("cur/2.b:2,")).unwrap();
+        fs::remove_file(path("2.b", "")).unwrap();
         assert_eq!(found("zofia"), ["1.a", "3.c"]);
         // in:all reaches other folders; a folder alone finds nothing there.
         fs::create_dir_all(root.join(".Sent/cur")).unwrap();
@@ -386,6 +388,7 @@ mod tests {
         let everywhere: Vec<(String, String)> = query_open(&mut open, None, "friday").unwrap();
         assert_eq!(everywhere, [("Sent".to_string(), "4.d".to_string()), ("Inbox".to_string(), "1.a".to_string())]);
         assert_eq!(query_open(&mut open, None, "").unwrap().len(), 3);
+        drop(open);
         fs::remove_dir_all(&base).unwrap();
     }
 }

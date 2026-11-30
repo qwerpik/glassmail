@@ -147,14 +147,19 @@ pub fn disable_evolution(source: &str) -> Result<(), String> {
 
 /// (sources, local mail) for the Flatpak and the distribution package.
 fn evolution_dirs() -> Vec<(PathBuf, PathBuf)> {
-    let home = dirs::home_dir().unwrap_or_default();
-    vec![
-        (
-            home.join(".var/app/org.gnome.Evolution/config/evolution/sources"),
-            home.join(".var/app/org.gnome.Evolution/data/evolution/mail/local"),
-        ),
-        (home.join(".config/evolution/sources"), home.join(".local/share/evolution/mail/local")),
-    ]
+    #[cfg(target_os = "linux")]
+    {
+        let home = dirs::home_dir().unwrap_or_default();
+        vec![
+            (
+                home.join(".var/app/org.gnome.Evolution/config/evolution/sources"),
+                home.join(".var/app/org.gnome.Evolution/data/evolution/mail/local"),
+            ),
+            (home.join(".config/evolution/sources"), home.join(".local/share/evolution/mail/local")),
+        ]
+    }
+    #[cfg(not(target_os = "linux"))]
+    Vec::new()
 }
 
 type Ini = HashMap<String, HashMap<String, String>>;
@@ -298,9 +303,15 @@ fn count_maildir(dir: &Path) -> usize {
 
 /// Thunderbird's per-account mail folders (`Mail/<server>`), Flatpak included.
 fn thunderbird_mail_dirs() -> Vec<PathBuf> {
-    let home = dirs::home_dir().unwrap_or_default();
-    [home.join(".thunderbird"), home.join(".var/app/org.mozilla.Thunderbird/.thunderbird")]
-        .iter()
+    #[cfg(target_os = "linux")]
+    let profiles = dirs::home_dir().into_iter().flat_map(|home| {
+        [home.join(".thunderbird"), home.join(".var/app/org.mozilla.Thunderbird/.thunderbird")]
+    });
+    #[cfg(windows)]
+    let profiles = dirs::config_dir().map(|appdata| appdata.join("Thunderbird/Profiles")).into_iter();
+    #[cfg(not(any(target_os = "linux", windows)))]
+    let profiles = std::iter::empty::<PathBuf>();
+    profiles
         .flat_map(|base| fs::read_dir(base).into_iter().flatten().flatten())
         .map(|profile| profile.path().join("Mail"))
         .flat_map(|mail| fs::read_dir(mail).into_iter().flatten().flatten())

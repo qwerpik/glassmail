@@ -23,7 +23,6 @@ use serde::{Deserialize, Serialize};
 use crate::config;
 
 /// Evolution (Flatpak) keeps POP mail here.
-const DEFAULT_ROOT: &str = ".var/app/org.gnome.Evolution/data/evolution/mail/local";
 const FOLDER_ORDER: &[&str] = &["Inbox", "Drafts", "Sent", "Junk", "Trash", "Archive"];
 const SNIPPET_CHARS: usize = 180;
 
@@ -91,7 +90,7 @@ pub struct Attachment {
     size: usize,
 }
 
-/// One message file: its stable key (the part before `:2,`) and its flags.
+/// One message file: its stable key before the flag separator, and its flags.
 #[derive(Clone)]
 pub struct Entry {
     pub path: PathBuf,
@@ -145,7 +144,10 @@ pub fn sources() -> Vec<Source> {
             c.accounts.iter().map(|a| Source { account: a.address.clone(), root: config::mail_dir(a) }).collect()
         }
         Ok(config::Config { maildir: Some(dir), .. }) => one(dir),
-        _ => one(dirs::home_dir().unwrap_or_default().join(DEFAULT_ROOT)),
+        #[cfg(target_os = "linux")]
+        _ => one(dirs::home_dir().unwrap_or_default().join(".var/app/org.gnome.Evolution/data/evolution/mail/local")),
+        #[cfg(not(target_os = "linux"))]
+        _ => Vec::new(),
     }
 }
 
@@ -557,7 +559,9 @@ fn image_type(part: &mail_parser::MessagePart) -> Option<String> {
 /// exist yet. Files keep their names, so their flags and ids stay the same.
 pub fn move_to(account: &str, folder: &str, ids: &[String], to: &str) -> Result<(), String> {
     let to = to.trim();
-    if to.is_empty() || to.contains(['/', '\\', '#']) || to.starts_with('.') || to.contains("..") || to == folder {
+    let invalid_windows = cfg!(windows) && (to.contains([':', '*', '?', '"', '<', '>', '|'])
+        || to.chars().any(char::is_control) || to.ends_with('.') || to.eq_ignore_ascii_case(folder));
+    if to.is_empty() || to.contains(['/', '\\', '#']) || to.starts_with('.') || to.contains("..") || to == folder || invalid_windows {
         return Err(format!("Can't move to “{to}”"));
     }
     let root = root(account)?;
@@ -617,7 +621,9 @@ pub fn set_flags(account: &str, folder: &str, id: &str, add: &str, remove: &str)
     let mut flags: Vec<char> = entry.flags.chars().filter(|c| !remove.contains(*c)).chain(add.chars()).collect();
     flags.sort_unstable();
     flags.dedup();
-    let target = dir.join("cur").join(format!("{}:2,{}", entry.key, flags.into_iter().collect::<String>()));
+    let flags: String = flags.into_iter().collect();
+    let separator = crate::store::FLAG_SEPARATOR;
+    let target = dir.join("cur").join(format!("{}{separator}{flags}", entry.key));
     if target != entry.path {
         fs::rename(&entry.path, &target).map_err(|e| e.to_string())?;
     }
@@ -657,7 +663,7 @@ pub fn entries(dir: &Path) -> Vec<Entry> {
             if name.starts_with('.') {
                 return None;
             }
-            let (key, flags) = name.split_once(":2,").unwrap_or((&name, ""));
+            let (key, flags) = name.split_once(crate::store::FLAG_SEPARATOR).unwrap_or((&name, ""));
             Some(Entry { path: f.path(), key: key.to_string(), flags: flags.to_string() })
         })
         .collect()
@@ -751,17 +757,18 @@ mod tests {
     #[test]
     fn flags_moves_emptying_and_conversations() {
         let root = std::env::temp_dir().join(format!("glassmail-test-{}", std::process::id()));
+        let sep = crate::store::FLAG_SEPARATOR;
         for sub in ["cur", "new", "tmp", ".Sent/cur", ".Sent/new", ".Sent/tmp"] {
             fs::create_dir_all(root.join(sub)).unwrap();
         }
         fs::write(root.join("new/1700000000.1_1.host"), "From: Anna Nowak <anna@x.pl>\r\nTo: me@x.pl\r\nMessage-ID: <a@x>\r\nSubject: hi\r\n\r\nbody").unwrap();
         fs::write(
-            root.join(".Sent/cur/1700000100.1_2.host:2,S"),
+            root.join(format!(".Sent/cur/1700000100.1_2.host{sep}S")),
             "From: me@x.pl\r\nTo: Bob <bob@y.com>, anna@x.pl\r\nMessage-ID: <b@x>\r\nIn-Reply-To: <a@x>\r\nSubject: Re: hi\r\n\r\nreply",
         )
         .unwrap();
-        fs::write(root.join("cur/1700000200.1_3.host:2,"), "From: anna@x.pl\r\nMessage-ID: <c@x>\r\nReferences: <a@x> <b@x>\r\nSubject: Re: hi\r\n\r\nagain").unwrap();
-        fs::write(root.join("cur/1700000300.1_4.host:2,"), "From: Shop <noreply@z.com>\r\nMessage-ID: <d@x>\r\nSubject: other\r\n\r\nalone").unwrap();
+        fs::write(root.join(format!("cur/1700000200.1_3.host{sep}")), "From: anna@x.pl\r\nMessage-ID: <c@x>\r\nReferences: <a@x> <b@x>\r\nSubject: Re: hi\r\n\r\nagain").unwrap();
+        fs::write(root.join(format!("cur/1700000300.1_4.host{sep}")), "From: Shop <noreply@z.com>\r\nMessage-ID: <d@x>\r\nSubject: other\r\n\r\nalone").unwrap();
         // SAFETY: the only test that touches these variables.
         unsafe {
             std::env::set_var("GLASSMAIL_MAILDIR", &root);
@@ -786,16 +793,16 @@ mod tests {
         let ids = [id.to_string()];
         let name = |dir: &str| fs::read_dir(root.join(dir)).unwrap().flatten().map(|e| e.file_name()).find(|n| n.to_string_lossy().starts_with("1700000000")).unwrap();
         set_flags("", "Inbox", id, "S", "").unwrap();
-        assert_eq!(name("cur"), "1700000000.1_1.host:2,S");
+        assert_eq!(name("cur"), std::ffi::OsString::from(format!("{id}{sep}S")));
         set_flags("", "Inbox", id, "F", "").unwrap();
-        assert_eq!(name("cur"), "1700000000.1_1.host:2,FS");
+        assert_eq!(name("cur"), std::ffi::OsString::from(format!("{id}{sep}FS")));
         set_flags("", "Inbox", id, "", "S").unwrap();
-        assert_eq!(name("cur"), "1700000000.1_1.host:2,F");
+        assert_eq!(name("cur"), std::ffi::OsString::from(format!("{id}{sep}F")));
         assert!(set_flags("", "Inbox", id, "T", "").is_err());
         assert!(set_flags("", "../etc", "x", "S", "").is_err());
 
         move_to("", "Inbox", &ids, "Archive").unwrap();
-        assert_eq!(name(".Archive/cur"), "1700000000.1_1.host:2,F");
+        assert_eq!(name(".Archive/cur"), std::ffi::OsString::from(format!("{id}{sep}F")));
         assert_eq!(list("", "Archive").unwrap().len(), 1);
         move_to("", "Archive", &ids, "Trash").unwrap();
         assert!(move_to("", "Trash", &ids, "../escape").is_err());

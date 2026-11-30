@@ -27,14 +27,29 @@ chrono = "0.4"
 dirs = "6"
 base64 = "0.22"
 toml = "0.8"
-native-tls = "0.2"
 tauri-plugin-notification = "2"
-secret-service = { version = "5.2.0", features = ["rt-tokio-crypto-rust"] }
-imap = { version = "3.0.0-alpha.15", default-features = false, features = ["native-tls"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-platform-verifier = "0.7"
+imap = { version = "3.0.0-alpha.15", default-features = false }
 imap-proto = "0.16"
 notify = "8"
-lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "native-tls", "hostname"] }
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "rustls", "ring", "hostname"] }
 mime_guess = "2"
 tantivy = "0.27"
 tauri-plugin-dialog = "2"
 material-colors = "0.5"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+secret-service = { version = "5.2.0", features = ["rt-tokio-crypto-rust"] }
+
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3.6", default-features = false, features = ["windows-native"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+lettre = { version = "0.11", default-features = false, features = ["rustls-platform-verifier"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22"
+lettre = { version = "0.11", default-features = false, features = ["webpki-roots"] }
+ndk-context = "0.1"
+tauri-plugin-fs = "2"

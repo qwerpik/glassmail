@@ -1,47 +1,29 @@
-//! Passwords in the system keyring (Secret Service: GNOME Keyring, KWallet,
-//! KeePassXC…), never in a file.
+//! Account password storage, backed by the platform credential store.
 
-use std::collections::HashMap;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::{evolution_password, password, store};
 
-use secret_service::{EncryptionType, blocking::SecretService};
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::{password, store};
 
-fn attributes(address: &str) -> HashMap<&str, &str> {
-    HashMap::from([("application", "glassmail"), ("account", address)])
+#[cfg(target_os = "android")]
+pub use crate::android::{password, store};
+
+#[cfg(not(target_os = "linux"))]
+pub fn evolution_password(_: &str) -> Result<String, String> {
+    Err("Evolution import is only available on Linux".into())
 }
 
-pub fn store(address: &str, password: &str) -> Result<(), String> {
-    let ss = SecretService::connect(EncryptionType::Dh).map_err(keyring_error)?;
-    let collection = ss.get_default_collection().map_err(keyring_error)?;
-    collection.ensure_unlocked().map_err(keyring_error)?;
-    collection
-        .create_item(&format!("glassmail: {address}"), attributes(address), password.as_bytes(), true, "text/plain")
-        .map_err(keyring_error)?;
-    Ok(())
+#[cfg(not(any(target_os = "linux", windows, target_os = "android")))]
+pub fn store(_: &str, _: &str) -> Result<(), String> {
+    Err("The system credential store is unavailable on this platform".into())
 }
 
-pub fn password(address: &str) -> Result<String, String> {
-    find(attributes(address))?.ok_or_else(|| format!("No password for {address} in the keyring"))
-}
-
-/// The password Evolution saved for one of its accounts (`e-source-uid`).
-pub fn evolution_password(source_uid: &str) -> Result<String, String> {
-    find(HashMap::from([("e-source-uid", source_uid)]))?
-        .ok_or_else(|| "Evolution has no saved password for this account".to_string())
-}
-
-fn find(attributes: HashMap<&str, &str>) -> Result<Option<String>, String> {
-    let ss = SecretService::connect(EncryptionType::Dh).map_err(keyring_error)?;
-    let found = ss.search_items(attributes).map_err(keyring_error)?;
-    if let Some(item) = found.unlocked.first() {
-        return item.get_secret().map(|s| Some(String::from_utf8_lossy(&s).into_owned())).map_err(keyring_error);
-    }
-    if let Some(item) = found.locked.first() {
-        item.unlock().map_err(keyring_error)?;
-        return item.get_secret().map(|s| Some(String::from_utf8_lossy(&s).into_owned())).map_err(keyring_error);
-    }
-    Ok(None)
-}
-
-fn keyring_error(e: secret_service::Error) -> String {
-    format!("The keyring isn't available: {e}")
+#[cfg(not(any(target_os = "linux", windows, target_os = "android")))]
+pub fn password(_: &str) -> Result<String, String> {
+    Err("The system credential store is unavailable on this platform".into())
 }
