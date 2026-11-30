@@ -63,3 +63,9 @@ Gmail działa przez IMAP z hasłem do aplikacji. glassmail to wolne oprogramowan
 ## Category and tags
 
 Category: Communication. Tags: email, mail client, IMAP, POP3, privacy.
+
+## Graphics
+
+- App icon, 512×512: `graphics/icon-512.png` (from `design/icon.svg`: `rsvg-convert -w 512 -h 512 design/icon.svg -o packaging/play/graphics/icon-512.png`).
+- Feature graphic, 1024×500: `graphics/feature-1024x500.png`, drawn by `graphics/feature.html`. Render it from the repository root with `chromium --headless=new --allow-file-access-from-files --screenshot=$PWD/packaging/play/graphics/feature-1024x500.png --window-size=1024,500 file://$PWD/packaging/play/graphics/feature.html`.
+- Phone screenshots (at least two): `graphics/phone-*.png`, taken on an emulator with the made-up mailbox from `design/demo-mail.py`.
