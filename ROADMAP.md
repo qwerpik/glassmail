@@ -111,6 +111,6 @@ The liquid-glass look is replaced (glass's own items under Design polish are dro
 
 - [ ] Choose a licence (MIT/Apache-2.0 or GPL-3.0)
 - [x] CI: build, `clippy`, tests on every push (`.github/workflows/ci.yml`; runs once the repository is pushed)
-- [ ] Packages: AUR (`glassmail-bin`), Flatpak, AppImage (an Arch PKGBUILD that builds from git is in `packaging/arch`)
+- [x] Packages: AUR (`glassmail-bin` recipe), Flatpak (manifest), AppImage and Debian bundles
 - [ ] Screenshots and a short launch video for the README
 - [ ] Make the repository public and announce it
