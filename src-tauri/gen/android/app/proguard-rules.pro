@@ -21,5 +21,5 @@
 #-renamesourcefileattribute SourceFile
 
 # The Android plugin is loaded by name from Rust and invoked by reflection.
--keep class com.glassmail.app.PlatformPlugin { *; }
--keep class com.glassmail.app.PlatformPlugin$* { *; }
+-keep class io.github.qwerpik.glassmail.PlatformPlugin { *; }
+-keep class io.github.qwerpik.glassmail.PlatformPlugin$* { *; }
