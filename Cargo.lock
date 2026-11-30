@@ -1784,6 +1784,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "dirs 6.0.0",
+ "dom_query",
  "imap",
  "imap-proto",
  "jni 0.22.4",
@@ -1794,6 +1795,8 @@ dependencies = [
  "mime_guess",
  "ndk-context",
  "notify",
+ "percent-encoding",
+ "rustix",
  "rustls",
  "rustls-platform-verifier",
  "secret-service",
@@ -1806,7 +1809,9 @@ dependencies = [
  "tauri-plugin-fs",
  "tauri-plugin-notification",
  "tauri-plugin-opener",
+ "tempfile",
  "toml 0.8.2",
+ "uuid",
 ]
 
 [[package]]

@@ -541,6 +541,7 @@ pub fn SettingsSheet(
 /// A new account in the Accounts tab; the address fills in the servers.
 fn blank() -> Account {
     Account {
+        id: None,
         protocol: Protocol::Pop3,
         address: String::new(),
         name: String::new(),

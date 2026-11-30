@@ -5,6 +5,8 @@
 //! the original's formatting and pictures kept inside the quote, as long as
 //! the quote is left as it was put in.
 
+mod quote_html;
+
 use std::{
     collections::HashSet,
     fs,
@@ -13,6 +15,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use lettre::{
     Address, Message, SmtpTransport, Transport,
     address::Envelope,
@@ -22,7 +25,7 @@ use lettre::{
     },
     transport::smtp::{authentication::Credentials, client::Tls},
 };
-use mail_parser::{MessageParser, MimeHeaders, PartType};
+use mail_parser::{HeaderForm, MessageParser, MimeHeaders, PartType};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -54,15 +57,38 @@ pub struct Draft {
     #[serde(default)]
     pub attachments: Vec<String>,
     /// Its copy in Drafts, replaced on every save and deleted once it's sent.
-    #[serde(default)]
-    pub saved: Option<String>,
+    #[serde(default, deserialize_with = "saved_location")]
+    pub saved: Option<SavedDraft>,
     /// The message it answers or forwards, marked replied (R) or forwarded (P) once sent.
     #[serde(default)]
     pub origin: Option<Origin>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct SavedDraft {
+    #[serde(default)]
+    pub account: Option<String>,
+    pub id: String,
+}
+
+fn saved_location<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<SavedDraft>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Saved {
+        Location(SavedDraft),
+        Id(String),
+    }
+
+    Ok(Option::<Saved>::deserialize(deserializer)?.map(|saved| match saved {
+        Saved::Location(location) => location,
+        Saved::Id(id) => SavedDraft { account: None, id },
+    }))
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Origin {
+    #[serde(default)]
+    pub account: Option<String>,
     pub folder: String,
     pub id: String,
     pub flag: String,
@@ -89,6 +115,7 @@ impl Mode {
 /// A new, empty message from `account` (the first account when empty).
 pub fn new(account: &str) -> Result<Draft, String> {
     let config = config::get()?;
+    let account = if account == maildir::ALL { "" } else { account };
     let me = sender(&config, account)?;
     Ok(Draft { account: me.address.clone(), body: format!("\n{}", signature(&config)), ..Draft::default() })
 }
@@ -103,6 +130,7 @@ pub fn answer(account: &str, folder: &str, id: &str, mode: Mode) -> Result<Draft
     let original = Original::read(&msg);
     let mut draft = Draft { account: me.address.clone(), ..Draft::default() };
     let sig = signature(&config);
+    let polish = config.look.language.polish();
     match mode {
         Mode::Reply | Mode::ReplyAll => {
             draft.subject = prefixed("Re:", &original.subject);
@@ -118,16 +146,20 @@ pub fn answer(account: &str, folder: &str, id: &str, mode: Mode) -> Result<Draft
             draft.in_reply_to = original.message_id.clone();
             draft.references = original.references.clone();
             draft.references.extend(original.message_id.clone());
-            draft.body = format!("\n{sig}\n{}", reply_block(&original));
-            draft.origin = Some(Origin { folder: folder.into(), id: id.into(), flag: "R".into() });
+            draft.body = format!("\n{sig}\n{}", reply_block(&original, polish));
         }
         Mode::Forward => {
             draft.subject = prefixed("Fwd:", &original.subject);
-            draft.body = format!("\n{sig}\n{}", forward_block(&original));
-            draft.attachments = extract_attachments(&msg)?;
-            draft.origin = Some(Origin { folder: folder.into(), id: id.into(), flag: "P".into() });
+            draft.body = format!("\n{sig}\n{}", forward_block(&original, polish));
+            draft.attachments = extract_attachments(&msg, &config::cache_dir())?;
         }
     }
+    draft.origin = Some(Origin {
+        account: Some(account.into()),
+        folder: folder.into(),
+        id: id.into(),
+        flag: if mode == Mode::Forward { "P".into() } else { "R".into() },
+    });
     Ok(draft)
 }
 
@@ -137,8 +169,10 @@ pub fn resume(account: &str, id: &str) -> Result<Draft, String> {
     let raw = maildir::raw(account, "Drafts", id)?;
     let msg = MessageParser::default().parse(&raw).ok_or("Could not read this draft")?;
     let original = Original::read(&msg);
-    let from = original.from_addr.unwrap_or_default();
-    let me = config.account(&from).map(|a| a.address.clone()).map_or_else(|| sender(&config, account).map(|a| a.address.clone()), Ok)?;
+    let me = match original.from_addr.filter(|from| !from.is_empty()) {
+        Some(from) => from,
+        None => sender(&config, account)?.address.clone(),
+    };
     let bcc = msg.bcc().map(mailboxes_of).unwrap_or_default();
     let mut references = original.references;
     if original.in_reply_to.as_ref().is_some_and(|r| references.last() == Some(r)) {
@@ -153,36 +187,66 @@ pub fn resume(account: &str, id: &str) -> Result<Draft, String> {
         body: original.text,
         in_reply_to: original.in_reply_to,
         references,
-        attachments: extract_attachments(&msg)?,
-        saved: Some(id.to_string()),
-        origin: msg.header_raw(ORIGIN_HEADER).and_then(Origin::read),
+        attachments: extract_attachments(&msg, &config::cache_dir())?,
+        saved: Some(SavedDraft { account: Some(account.into()), id: id.into() }),
+        origin: Origin::from_message(&msg, account),
     })
 }
 
 impl Origin {
-    /// `R <id> <folder>`, as kept in a draft.
-    fn write(&self) -> String {
-        format!("{} {} {}", self.flag, self.id, self.folder)
+    /// Encode each field so UTF-8 data and header folding round-trip.
+    fn write(&self) -> Result<String, String> {
+        let json = serde_json::to_vec(self).map_err(|e| e.to_string())?;
+        let encoded = URL_SAFE_NO_PAD.encode(json);
+        let mut header = "v2".to_string();
+        for chunk in encoded.as_bytes().chunks(60) {
+            header.push(' ');
+            header.extend(chunk.iter().copied().map(char::from));
+        }
+        Ok(header)
     }
 
     fn read(text: &str) -> Option<Origin> {
-        let mut parts = text.trim().splitn(3, ' ');
-        let (flag, id, folder) = (parts.next()?, parts.next()?, parts.next()?);
-        ["R", "P"].contains(&flag).then(|| Origin { flag: flag.into(), id: id.into(), folder: folder.into() })
+        let text = text.trim();
+        let origin = if let Some(encoded) = text.strip_prefix("v2 ") {
+            let bytes = URL_SAFE_NO_PAD.decode(encoded.split_ascii_whitespace().collect::<String>()).ok()?;
+            serde_json::from_slice::<Origin>(&bytes).ok()?
+        } else {
+            let mut parts = text.splitn(3, ' ');
+            Origin { account: None, flag: parts.next()?.into(), id: parts.next()?.into(), folder: parts.next()?.into() }
+        };
+        matches!(origin.flag.as_str(), "R" | "P").then_some(origin)
+    }
+
+    fn from_message(message: &mail_parser::Message, saved_account: &str) -> Option<Self> {
+        let headers = message.header_as(ORIGIN_HEADER, HeaderForm::Text);
+        let mut origin = Self::read(headers.first()?.as_text()?)?;
+        origin.account.get_or_insert_with(|| saved_account.to_string());
+        Some(origin)
+    }
+
+    fn account<'a>(&'a self, draft: &'a Draft) -> &'a str {
+        self.account.as_deref().or_else(|| draft.saved.as_ref()?.account.as_deref()).unwrap_or(&draft.account)
     }
 }
 
-/// Keeps the draft in Drafts (replacing its last copy) and returns its new id.
-pub fn save(draft: &Draft) -> Result<String, String> {
+impl SavedDraft {
+    fn remove(&self, draft: &Draft) -> Result<(), String> {
+        maildir::remove_draft(self.account.as_deref().unwrap_or(&draft.account), &self.id)
+    }
+}
+
+/// Keeps the draft in Drafts (replacing its last copy) and returns its location.
+pub fn save(draft: &Draft) -> Result<SavedDraft, String> {
     let config = config::get()?;
     let me = sender(&config, &draft.account)?;
     let quote = html_quote(draft);
     let message = build(draft, me, Kind::Draft, &message_id(&me.address), SystemTime::now(), quote.as_ref())?;
-    let id = maildir::add(&draft.account, "Drafts", &unix_newlines(&message.formatted()), "DS")?;
+    let id = maildir::add(&me.address, "Drafts", &unix_newlines(&message.formatted()), "DS")?;
     if let Some(old) = &draft.saved {
-        let _ = maildir::remove_draft(&draft.account, old);
+        let _ = old.remove(draft);
     }
-    Ok(id)
+    Ok(SavedDraft { account: Some(me.address.clone()), id })
 }
 
 pub fn discard(account: &str, id: &str) -> Result<(), String> {
@@ -191,7 +255,7 @@ pub fn discard(account: &str, id: &str) -> Result<(), String> {
 
 /// Sends the draft, keeps a copy in Sent, deletes it from Drafts and marks
 /// the message it answers.
-pub fn send(draft: &Draft) -> Result<(), String> {
+pub fn send(draft: &Draft) -> Result<SendOutcome, String> {
     let config = config::get()?;
     let me = sender(&config, &draft.account)?;
     if draft.to.trim().is_empty() && draft.cc.trim().is_empty() && draft.bcc.trim().is_empty() {
@@ -203,14 +267,28 @@ pub fn send(draft: &Draft) -> Result<(), String> {
     let record = build(draft, me, Kind::Sent, &id, date, quote.as_ref())?;
     let password = secrets::password(&me.address)?;
     transport(me, &password)?.send(&message).map_err(|e| smtp_error(me, e))?;
-    maildir::add(&draft.account, "Sent", &unix_newlines(&record.formatted()), "S")?;
-    if let Some(saved) = &draft.saved {
-        let _ = maildir::remove_draft(&draft.account, saved);
+    Ok(finish_send(draft, &me.address, &record))
+}
+
+#[derive(Serialize)]
+pub struct SendOutcome {
+    pub warnings: Vec<String>,
+}
+
+fn finish_send(draft: &Draft, account: &str, record: &Message) -> SendOutcome {
+    let mut warnings = Vec::new();
+    if let Err(e) = maildir::add(account, "Sent", &unix_newlines(&record.formatted()), "S") {
+        warnings.push(format!("Sent, but the copy couldn't be saved in Sent: {e}"));
+    }
+    if let Some(saved) = &draft.saved
+        && let Err(e) = saved.remove(draft)
+    {
+        warnings.push(format!("Sent, but the old draft couldn't be removed: {e}"));
     }
     if let Some(o) = &draft.origin {
-        let _ = maildir::set_flags(&draft.account, &o.folder, &o.id, &o.flag, "");
+        let _ = maildir::set_flags(o.account(draft), &o.folder, &o.id, &o.flag, "");
     }
-    Ok(())
+    SendOutcome { warnings }
 }
 
 /// Logs in to the sending server and leaves, to check the settings.
@@ -246,13 +324,12 @@ fn smtp_error(account: &Account, e: lettre::transport::smtp::Error) -> String {
     }
 }
 
-/// The account to send from: the named one, else the first. Reading a
-/// Maildir without an account means there's nothing to send with.
+/// The account to send from. Only an empty choice may use the first account.
 fn sender<'a>(config: &'a Config, account: &str) -> Result<&'a Account, String> {
-    config
-        .account(account)
-        .or_else(|| config.accounts.first())
-        .ok_or_else(|| "Add an account in Settings to send mail".to_string())
+    if account.is_empty() {
+        return config.accounts.first().ok_or_else(|| "Add an account in Settings to send mail".to_string());
+    }
+    config.account(account).ok_or_else(|| format!("The sending account is no longer configured: {account}"))
 }
 
 fn signature(config: &Config) -> String {
@@ -305,7 +382,7 @@ fn build(draft: &Draft, me: &Account, kind: Kind, id: &str, date: SystemTime, qu
     if kind == Kind::Draft
         && let Some(origin) = &draft.origin
     {
-        b = b.raw_header(HeaderValue::new(HeaderName::new_from_ascii_str(ORIGIN_HEADER), origin.write()));
+        b = b.raw_header(HeaderValue::new(HeaderName::new_from_ascii_str(ORIGIN_HEADER), origin.write()?));
     }
     if record {
         b = b.keep_bcc();
@@ -342,19 +419,18 @@ fn build(draft: &Draft, me: &Account, kind: Kind, id: &str, date: SystemTime, qu
 }
 
 /// What a reply puts under your text: who wrote, then their words quoted.
-fn reply_block(o: &Original) -> String {
-    format!("{}\n{}", attribution(o), quoted(&o.text))
+fn reply_block(o: &Original, polish: bool) -> String {
+    format!("{}\n{}", attribution(o, polish), quoted(&o.text))
 }
 
 /// "On Mon 12 Oct 2026, 14:32, Ann <ann@x.org> wrote:"
-fn attribution(o: &Original) -> String {
-    if config::polish() { format!("W dniu {} {} pisze:", o.date, o.from) } else { format!("On {}, {} wrote:", o.date, o.from) }
+fn attribution(o: &Original, polish: bool) -> String {
+    if polish { format!("W dniu {} {} pisze:", o.date, o.from) } else { format!("On {}, {} wrote:", o.date, o.from) }
 }
 
 /// The forwarded message's headline, under the usual line.
-fn forward_head(o: &Original) -> String {
-    let pl = config::polish();
-    let name = |en: &'static str, pl_name: &'static str| if pl { pl_name } else { en };
+fn forward_head(o: &Original, polish: bool) -> String {
+    let name = |en: &'static str, pl_name: &'static str| if polish { pl_name } else { en };
     let header = [
         (name("From", "Od"), o.from.clone()),
         (name("Date", "Data"), o.date.clone()),
@@ -366,12 +442,12 @@ fn forward_head(o: &Original) -> String {
         .map(|(k, v)| format!("{k}: {v}"))
         .collect::<Vec<_>>()
         .join("\n");
-    let line = if pl { "---------- Przekazana wiadomość ----------" } else { "---------- Forwarded message ----------" };
+    let line = if polish { "---------- Przekazana wiadomość ----------" } else { "---------- Forwarded message ----------" };
     format!("{line}\n{header}")
 }
 
-fn forward_block(o: &Original) -> String {
-    format!("{}\n\n{}", forward_head(o), o.text.trim_end())
+fn forward_block(o: &Original, polish: bool) -> String {
+    format!("{}\n\n{}", forward_head(o, polish), o.text.trim_end())
 }
 
 /// The quote of an HTML message, to send as HTML: `plain` is the quote as it
@@ -379,8 +455,6 @@ fn forward_block(o: &Original) -> String {
 struct HtmlQuote {
     plain: String,
     html: String,
-    /// `<style>` from the original's head, so its formatting holds.
-    styles: String,
     /// Pictures the original carries (`cid:` links), as (Content-ID, bytes, type).
     inline: Vec<(String, Vec<u8>, String)>,
 }
@@ -400,8 +474,7 @@ impl HtmlQuote {
         let at = body.find(&self.plain)?;
         let (before, after) = (&body[..at], &body[at + self.plain.len()..]);
         let html = format!(
-            "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\">{}</head><body>\n<div style=\"{TEXT}\">{}</div>\n<br>\n{}\n<div style=\"{TEXT}\">{}</div>\n</body></html>\n",
-            self.styles,
+            "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"></head><body>\n<div style=\"{TEXT}\">{}</div>\n<br>\n{}\n<div style=\"{TEXT}\">{}</div>\n</body></html>\n",
             escape(before.trim_end_matches('\n')),
             self.html,
             escape(after.trim_start_matches('\n')),
@@ -417,7 +490,10 @@ impl HtmlBody {
         if self.inline.is_empty() {
             return MultiPart::alternative().singlepart(text).singlepart(html);
         }
-        let mut related = MultiPart::related().singlepart(html);
+        let boundary = uuid::Uuid::new_v4();
+        let content_type = ContentType::parse(&format!("multipart/related; boundary=\"{boundary}\"; type=\"text/html\""))
+            .expect("generated UUID is a valid MIME boundary");
+        let mut related = MultiPart::builder().header(content_type).singlepart(html);
         for (cid, bytes, mime) in self.inline {
             let kind = ContentType::parse(&mime).unwrap_or(ContentType::TEXT_PLAIN);
             related = related.singlepart(Attachment::new_inline(cid).body(bytes, kind));
@@ -430,81 +506,56 @@ impl HtmlBody {
 /// message it answers (None for plain mail, or when it's gone).
 fn html_quote(draft: &Draft) -> Option<HtmlQuote> {
     let origin = draft.origin.as_ref()?;
-    let raw = maildir::raw(&draft.account, &origin.folder, &origin.id).ok()?;
+    let raw = maildir::raw(origin.account(draft), &origin.folder, &origin.id).ok()?;
     let msg = MessageParser::default().parse(&raw)?;
-    quote_of(&msg, &origin.flag)
+    quote_of(&msg, &origin.flag, config::polish())
 }
 
-fn quote_of(msg: &mail_parser::Message, flag: &str) -> Option<HtmlQuote> {
-    let html = msg.html_part(0).and_then(|p| match &p.body {
-        PartType::Html(h) => Some(h.to_string()),
-        _ => None,
-    })?;
+fn quote_of(msg: &mail_parser::Message, flag: &str, polish: bool) -> Option<HtmlQuote> {
+    let quote_html::CleanQuote { html: inner, mut cids } = clean_html(msg)?;
     let original = Original::read(msg);
-    let (inner, styles) = html_inside(&html);
     let (plain, html) = if flag == "P" {
-        let head = forward_head(&original).lines().map(escape).collect::<Vec<_>>().join("<br>\n");
-        (forward_block(&original), format!("<div>{head}</div>\n<br>\n<div>{inner}</div>"))
+        let head = forward_head(&original, polish).lines().map(escape).collect::<Vec<_>>().join("<br>\n");
+        (forward_block(&original, polish), format!("<div>{head}</div>\n<br>\n<div>{inner}</div>"))
     } else {
-        let line = attribution(&original);
+        let line = attribution(&original, polish);
         let html = format!(
             "<div>{}</div>\n<blockquote type=\"cite\" style=\"margin:0 0 0 .8ex;border-left:2px solid #ccc;padding-left:1ex\">{inner}</blockquote>",
             escape(&line)
         );
-        (reply_block(&original), html)
+        (reply_block(&original, polish), html)
     };
     let inline = msg
         .attachments()
         .filter_map(|part| {
-            let cid = part.content_id()?.trim_matches(['<', '>']).to_string();
-            let ct = part.content_type()?;
-            let mime = format!("{}/{}", ct.ctype(), ct.subtype().unwrap_or("octet-stream"));
-            (!cid.is_empty() && inner.contains(&format!("cid:{cid}"))).then(|| (cid, part.contents().to_vec(), mime))
+            let (cid, mime) = cid_image(part)?;
+            cids.remove(cid).then(|| (cid.to_string(), part.contents().to_vec(), mime))
         })
         .collect();
-    Some(HtmlQuote { plain, html, styles, inline })
+    Some(HtmlQuote { plain, html, inline })
 }
 
-/// What's inside `<body>` (scripts taken out), and the `<style>` blocks of the head.
-fn html_inside(html: &str) -> (String, String) {
-    let lower = html.to_ascii_lowercase();
-    let body = match (lower.find("<body"), lower.rfind("</body")) {
-        (Some(open), Some(close)) if open < close => {
-            let start = lower[open..].find('>').map_or(open, |i| open + i + 1);
-            &html[start.min(close)..close]
-        }
-        _ => html,
-    };
-    let mut styles = String::new();
-    let head_end = lower.find("<body").unwrap_or(0);
-    let mut at = 0;
-    while let Some(open) = lower[at..head_end].find("<style").map(|i| at + i) {
-        let Some(close) = lower[open..].find("</style>").map(|i| open + i + 8) else { break };
-        styles.push_str(&html[open..close]);
-        at = close;
+fn clean_html(msg: &mail_parser::Message) -> Option<quote_html::CleanQuote> {
+    match &msg.html_part(0)?.body {
+        PartType::Html(html) => Some(quote_html::clean(html)),
+        _ => None,
     }
-    (strip_scripts(body), styles)
 }
 
-fn strip_scripts(html: &str) -> String {
-    let mut out = String::with_capacity(html.len());
-    let mut rest = html;
-    loop {
-        let lower = rest.to_ascii_lowercase();
-        let Some(open) = lower.find("<script") else { break };
-        out.push_str(&rest[..open]);
-        rest = match lower[open..].find("</script>") {
-            Some(i) => &rest[open + i + 9..],
-            None => "",
-        };
-    }
-    out.push_str(rest);
-    out
+fn cid_image<'a>(part: &'a mail_parser::MessagePart) -> Option<(&'a str, String)> {
+    let cid = part.content_id()?.trim_matches(['<', '>']);
+    let ct = part.content_type()?;
+    let mime = format!("{}/{}", ct.ctype(), ct.subtype()?).to_ascii_lowercase();
+    (!cid.is_empty() && quote_html::raster(&mime)).then_some((cid, mime))
+}
+
+fn escape_markup(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
 /// Text as HTML: `<`, `>`, `&` and quotes escaped, line breaks kept.
 fn escape(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\n', "<br>\n")
+    escape_markup(text).replace('\n', "<br>\n")
 }
 
 /// `a@b.c, Ann <ann@d.e>`: a comma-separated list typed into To, Cc or Bcc.
@@ -626,15 +677,17 @@ fn mailboxes_of(list: &mail_parser::Address) -> Vec<Mailbox> {
 }
 
 /// A message's attachments as files in the cache, to attach again.
-fn extract_attachments(msg: &mail_parser::Message) -> Result<Vec<String>, String> {
-    use mail_parser::MimeHeaders;
-    let parts: Vec<_> = msg.attachments().filter(|p| p.attachment_name().is_some()).collect();
+fn extract_attachments(msg: &mail_parser::Message, cache: &Path) -> Result<Vec<String>, String> {
+    let cids = clean_html(msg).map(|quote| quote.cids).unwrap_or_default();
+    let parts: Vec<_> = msg.attachments().filter(|p| {
+        p.attachment_name().is_some() && cid_image(p).is_none_or(|(cid, _)| !cids.contains(cid))
+    }).collect();
     if parts.is_empty() {
         return Ok(Vec::new());
     }
     let n = MADE.fetch_add(1, Ordering::Relaxed);
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or_default();
-    let dir = config::cache_dir().join(format!("compose/{stamp}-{n}"));
+    let dir = cache.join(format!("compose/{stamp}-{n}"));
     let mut out = Vec::new();
     for (i, part) in parts.into_iter().enumerate() {
         // Each file in its own folder, so two attachments can share a name.
@@ -699,6 +752,24 @@ username = "me@example.com""#)
         assert_eq!(account().guess_smtp().host, "mail.example.com");
     }
 
+    #[test]
+    fn explicitly_missing_sender_does_not_choose_another_account() {
+        let mut config = Config::default();
+        config.accounts.push(account());
+        assert_eq!(sender(&config, "").unwrap().address, "me@example.com");
+        assert!(sender(&config, "removed@example.com").is_err());
+    }
+
+    #[test]
+    fn legacy_draft_locations_still_deserialize() {
+        let draft: Draft = serde_json::from_str(r#"{
+            "account": "me@example.com", "to": "", "cc": "", "bcc": "", "subject": "", "body": "",
+            "saved": "old-draft", "origin": {"folder": "Inbox", "id": "original", "flag": "R"}
+        }"#).unwrap();
+        assert_eq!(draft.saved.as_ref().unwrap().id, "old-draft");
+        assert_eq!(draft.origin.as_ref().unwrap().account(&draft), "me@example.com");
+    }
+
     /// Headers a reply needs, Bcc only in the kept copy, and an attachment.
     #[test]
     fn builds_replies_with_attachments() {
@@ -737,16 +808,22 @@ username = "me@example.com""#)
         let me = account();
         let raw = "From: Ann <ann@x.org>\nTo: me@example.com\nSubject: Plans\nMessage-ID: <b@x.org>\nDate: Mon, 12 Oct 2026 10:00:00 +0000\nMIME-Version: 1.0\nContent-Type: multipart/alternative; boundary=\"z\"\n\n--z\nContent-Type: text/plain\n\nFriday?\n--z\nContent-Type: text/html\n\n<html><head><style>p{color:red}</style><script>x()</script></head><body><p><b>Friday</b>?</p><script>y()</script></body></html>\n--z--\n";
         let msg = MessageParser::default().parse(raw.as_bytes()).unwrap();
-        let quote = quote_of(&msg, "R").unwrap();
+        let quote = quote_of(&msg, "R", config::Language::En.polish()).unwrap();
         assert!(quote.plain.ends_with("wrote:\n> Friday?"));
-        assert_eq!(quote.styles, "<style>p{color:red}</style>");
+        let pl = quote_of(&msg, "R", config::Language::Pl.polish()).unwrap();
+        assert!(pl.plain.starts_with("W dniu ") && pl.plain.ends_with("pisze:\n> Friday?"));
         assert!(quote.html.contains("<blockquote type=\"cite\"") && quote.html.contains("<p><b>Friday</b>?</p>") && !quote.html.contains("y()"));
         let draft = Draft {
             account: me.address.clone(),
             to: "ann@x.org".into(),
             subject: "Re: Plans".into(),
             body: format!("Yes <3\n\n{}", quote.plain),
-            origin: Some(Origin { folder: "Inbox".into(), id: "1.a".into(), flag: "R".into() }),
+            origin: Some(Origin {
+                account: Some("original-owner@example.com".into()),
+                folder: "Ważne".into(),
+                id: "1.a".into(),
+                flag: "R".into(),
+            }),
             ..Draft::default()
         };
         let sent = String::from_utf8(build(&draft, &me, Kind::Send, "<i@example.com>", SystemTime::now(), Some(&quote)).unwrap().formatted()).unwrap();
@@ -756,12 +833,78 @@ username = "me@example.com""#)
         assert!(html.contains("Yes &lt;3") && html.contains("<b>Friday</b>"));
         assert!(!sent.contains(ORIGIN_HEADER));
         let kept = String::from_utf8(build(&draft, &me, Kind::Draft, "<i@example.com>", SystemTime::now(), Some(&quote)).unwrap().formatted()).unwrap();
-        assert!(kept.contains("X-Glassmail-Origin: R 1.a Inbox"));
+        assert!(kept.contains("X-Glassmail-Origin: v2"));
         let back = MessageParser::default().parse(kept.as_bytes()).unwrap();
-        assert_eq!(back.header_raw(ORIGIN_HEADER).and_then(Origin::read).map(|o| o.write()), Some("R 1.a Inbox".into()));
+        assert_eq!(Origin::from_message(&back, "saved-owner@example.com"), draft.origin);
         let changed = Draft { body: "Yes\n> Friday? (cut)".into(), ..draft };
         let plain = String::from_utf8(build(&changed, &me, Kind::Send, "<i@example.com>", SystemTime::now(), Some(&quote)).unwrap().formatted()).unwrap();
         assert!(!plain.contains("text/html"));
+    }
+
+    #[test]
+    fn origin_decodes_legacy_folded_folder_name() {
+        let raw = b"X-Glassmail-Origin: P old-id\r\n\t=?UTF-8?B?V2HFvG5l?=\r\n\r\nDraft";
+        let message = MessageParser::default().parse(raw).unwrap();
+        assert_eq!(Origin::from_message(&message, "saved-owner@example.com"), Some(Origin {
+            account: Some("saved-owner@example.com".into()), folder: "Ważne".into(), id: "old-id".into(), flag: "P".into(),
+        }));
+    }
+
+    #[test]
+    fn html_quote_keeps_layout_and_embedded_rasters_and_removes_active_content() {
+        let html = r#"<html><head><style>@import 'https://spy.example/'</style></head>
+        <body onload="track()"><table style="background:url(https://spy.example/)">
+        <tr><td colspan="2"><b>Safe</b><a href="jav&#x61;script:boom()" onclick="track()">click</a>
+        <a href="https://example.com/">ordinary link</a>
+        <img src="https://spy.example/1" alt="Remote &lt;image&gt;" srcset="https://spy.example/2">
+        <img src="//spy.example/3" alt="Protocol-relative">
+        <img src="CID:image%40example" onerror="track()">
+        <img src="data:image/png;base64,AA==">
+        <img src="data:image/svg+xml;base64,AA==" alt="SVG">
+        <script>script-text</script><iframe src="https://spy.example/">frame-text</iframe>
+        <form action="https://spy.example/"><button>form-text</button></form>
+        <svg><foreignObject><p>foreign-text</p></foreignObject></svg></td></tr></table></body>"#;
+        let quote = quote_html::clean(html);
+        assert!(quote.html.contains("<td colspan=\"2\"><b>Safe</b><a>click</a>"));
+        assert!(quote.html.contains(r#"<a href="https://example.com/">ordinary link</a>"#));
+        assert!(quote.html.contains("Remote &lt;image&gt;") && quote.html.contains("Protocol-relative"));
+        assert!(quote.html.contains(r#"<img src="cid:image%40example">"#));
+        assert!(quote.html.contains(r#"<img src="data:image/png;base64,AA==">"#));
+        assert_eq!(quote.cids, HashSet::from(["image@example".to_string()]));
+        for unsafe_value in ["spy.example", "onload", "onerror", "onclick", "style", "javascript", "image/svg", "script-text", "frame-text", "form-text", "foreign-text"] {
+            assert!(!quote.html.contains(unsafe_value), "unexpected {unsafe_value}: {}", quote.html);
+        }
+    }
+
+    #[test]
+    fn style_end_after_body_marker_cannot_panic() {
+        let quote = quote_html::clean("<head><style>body{color:red}<body>oops</style></head><body><p>Ważne</p>");
+        assert_eq!(quote.html, "<p>Ważne</p>");
+        assert_eq!(quote_html::clean("<p>unfinished <b>HTML").html, "<p>unfinished <b>HTML</b></p>");
+    }
+
+    #[test]
+    fn forwarded_html_has_typed_related_body_and_no_duplicate_inline_attachment() {
+        let raw = b"From: Ann <ann@x.org>\nSubject: Plans\nMIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=m\n\n\
+            --m\nContent-Type: multipart/related; boundary=r; type=\"text/html\"\n\n\
+            --r\nContent-Type: text/html\n\n<p>Friday<img src=\"cid:picture@x\"></p>\n\
+            --r\nContent-Type: image/png; name=picture.png\nContent-Disposition: inline; filename=picture.png\nContent-ID: <picture@x>\nContent-Transfer-Encoding: base64\n\nAA==\n--r--\n\
+            --m\nContent-Type: text/plain; name=agenda.txt\nContent-Disposition: attachment; filename=agenda.txt\n\nAn agenda\n--m--\n";
+        let message = MessageParser::default().parse(raw).unwrap();
+        let quote = quote_of(&message, "P", config::Language::En.polish()).unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let attachments = extract_attachments(&message, scratch.path()).unwrap();
+        assert_eq!(attachments.len(), 1);
+        let draft = Draft { to: "other@example.com".into(), body: quote.plain.clone(), attachments, ..Draft::default() };
+        let sent = build(&draft, &account(), Kind::Send, "<forward@example.com>", SystemTime::now(), Some(&quote)).unwrap().formatted();
+        let rebuilt = MessageParser::default().parse(&sent).unwrap();
+        let related = rebuilt.parts.iter().find_map(|p| {
+            p.content_type().filter(|ct| ct.ctype() == "multipart" && ct.subtype() == Some("related"))
+        }).unwrap();
+        assert_eq!(related.attribute("type"), Some("text/html"));
+        assert_eq!(rebuilt.parts.iter().filter(|p| p.content_type().is_some_and(|t| t.ctype() == "image")).count(), 1);
+        assert_eq!(rebuilt.attachments().filter_map(|p| p.attachment_name()).collect::<Vec<_>>(), ["agenda.txt"]);
+        assert_eq!(rebuilt.parts.iter().filter_map(MimeHeaders::content_id).collect::<Vec<_>>(), ["picture@x"]);
     }
 
     /// The SMTP conversation with a stand-in server on this machine.

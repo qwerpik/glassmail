@@ -3,13 +3,14 @@
 //! `GLASSMAIL_CONFIG_DIR` and `GLASSMAIL_DATA_DIR` move both (tests use them).
 
 use std::{
-    collections::BTreeMap,
-    fs,
-    path::PathBuf,
+    collections::{BTreeMap, HashSet},
+    fs, io,
+    path::{Path, PathBuf},
     sync::{LazyLock, RwLock},
 };
 
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 #[cfg(mobile)]
 struct AppDirs {
@@ -60,6 +61,9 @@ pub struct Config {
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Account {
+    /// Assigned by the backend and preserved across edits to the account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<Uuid>,
     #[serde(default)]
     pub protocol: Protocol,
     pub address: String,
@@ -159,9 +163,17 @@ pub enum Language {
     Pl,
 }
 
+static WEBVIEW_POLISH: RwLock<Option<bool>> = RwLock::new(None);
+
+pub fn set_webview_language(polish: bool) {
+    if let Ok(mut language) = WEBVIEW_POLISH.write() {
+        *language = Some(polish);
+    }
+}
+
 /// Whether the interface (and what glassmail writes into mail) is in Polish.
 pub fn polish() -> bool {
-    get().is_ok_and(|c| c.look.language.polish())
+    get().map_or(Language::Auto, |c| c.look.language).polish()
 }
 
 impl Language {
@@ -170,10 +182,12 @@ impl Language {
         match self {
             Language::Pl => true,
             Language::En => false,
-            Language::Auto => ["LC_ALL", "LC_MESSAGES", "LANG"]
-                .iter()
-                .find_map(|v| std::env::var(v).ok().filter(|l| !l.is_empty()))
-                .is_some_and(|l| l.to_lowercase().starts_with("pl")),
+            Language::Auto => WEBVIEW_POLISH.read().ok().and_then(|language| *language).unwrap_or_else(|| {
+                ["LC_ALL", "LC_MESSAGES", "LANG"]
+                    .iter()
+                    .find_map(|v| std::env::var(v).ok().filter(|l| !l.is_empty()))
+                    .is_some_and(|l| l.to_ascii_lowercase().starts_with("pl"))
+            }),
         }
     }
 }
@@ -298,10 +312,23 @@ pub fn mail_dir(account: &Account) -> PathBuf {
     data_dir().join(&account.store)
 }
 
-/// A store folder for an account added later: `mail-you@example.com`.
-pub fn new_store(address: &str) -> String {
-    let safe: String = address.chars().map(|c| if c.is_alphanumeric() || "@.-_".contains(c) { c } else { '_' }).collect();
-    format!("mail-{safe}")
+/// Atomically reserves a new store, leaving existing configured and orphaned stores alone.
+pub fn reserve_store(data: &Path, id: Uuid, occupied: &HashSet<String>, first: bool) -> io::Result<String> {
+    fs::create_dir_all(data)?;
+    let names = first.then(default_store).into_iter().chain((0..).map(|n| {
+        if n == 0 { format!("mail-{id}") } else { format!("mail-{id}-{n}") }
+    }));
+    for name in names {
+        if occupied.contains(&name) {
+            continue;
+        }
+        match fs::create_dir(data.join(&name)) {
+            Ok(()) => return Ok(name),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    unreachable!("infinitely many candidate names")
 }
 
 fn file() -> PathBuf {
@@ -309,14 +336,40 @@ fn file() -> PathBuf {
 }
 
 /// Read once at start; `Err` keeps a broken file from being overwritten.
-static CURRENT: LazyLock<RwLock<Result<Config, String>>> = LazyLock::new(|| RwLock::new(load()));
+static CURRENT: LazyLock<RwLock<Result<Config, String>>> =
+    LazyLock::new(|| RwLock::new(load(&file(), &data_dir())));
 
-fn load() -> Result<Config, String> {
-    let mut config: Config = match fs::read_to_string(file()) {
-        Ok(text) => toml::from_str(&text).map_err(|e| format!("{} can't be read: {e}", file().display()))?,
-        Err(_) => Config::default(),
+fn load(path: &Path, data: &Path) -> Result<Config, String> {
+    let mut config: Config = match fs::read_to_string(path) {
+        Ok(text) => toml::from_str(&text).map_err(|e| format!("{} can't be read: {e}", path.display()))?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Config::default()),
+        Err(e) => return Err(format!("{} can't be read: {e}", path.display())),
     };
+    let old_shape = config.account.is_some();
     config.tidy();
+    let legacy: Vec<bool> = config.accounts.iter().map(|a| a.id.is_none()).collect();
+    let mut ids = HashSet::new();
+    let mut duplicates = HashSet::new();
+    for id in config.accounts.iter().filter_map(|a| a.id) {
+        if !ids.insert(id) {
+            duplicates.insert(id);
+        }
+    }
+    let mut changed = old_shape;
+    for account in &mut config.accounts {
+        if account.id.is_none_or(|id| duplicates.contains(&id)) {
+            account.id = Some(Uuid::new_v4());
+            changed = true;
+        }
+    }
+    if changed {
+        for (account, legacy) in config.accounts.iter().zip(legacy) {
+            if legacy {
+                crate::fetch::migrate_legacy(data, account, &config.accounts)?;
+            }
+        }
+        write(path, &config)?;
+    }
     Ok(config)
 }
 
@@ -351,11 +404,53 @@ pub fn update(change: impl FnOnce(&mut Config)) -> Result<(), String> {
     let mut config = current.clone()?;
     change(&mut config);
     config.tidy();
-    let text = toml::to_string_pretty(&config).map_err(|e| e.to_string())?;
-    fs::create_dir_all(config_dir()).map_err(|e| e.to_string())?;
-    let tmp = config_dir().join(".config.toml.tmp");
-    fs::write(&tmp, text).map_err(|e| e.to_string())?;
-    fs::rename(&tmp, file()).map_err(|e| e.to_string())?;
+    write(&file(), &config)?;
     *current = Ok(config);
     Ok(())
+}
+
+fn write(path: &Path, config: &Config) -> Result<(), String> {
+    let text = toml::to_string_pretty(config).map_err(|e| e.to_string())?;
+    let dir = path.parent().ok_or("Missing config directory")?;
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let tmp = dir.join(".config.toml.tmp");
+    fs::write(&tmp, text).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn account(address: &str, store: &str) -> String {
+        format!("address = \"{address}\"\nhost = \"pop.example.com\"\nport = 995\nsecurity = \"tls\"\nusername = \"{address}\"\nstore = \"{store}\"\n")
+    }
+
+    #[test]
+    fn gives_legacy_account_a_persistent_id_and_keeps_its_store() {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("config.toml");
+        fs::write(&path, format!("[account]\n{}", account("me@example.com", "mail"))).unwrap();
+        let first = load(&path, scratch.path()).unwrap();
+        let second = load(&path, scratch.path()).unwrap();
+        assert!(first.accounts[0].id.is_some());
+        assert_eq!(first.accounts[0].id, second.accounts[0].id);
+        assert_eq!(second.accounts[0].store, "mail");
+    }
+
+    #[test]
+    fn reserves_stores_without_reusing_legacy_or_existing_paths() {
+        let scratch = tempfile::tempdir().unwrap();
+        let legacy = scratch.path().join("mail-alice_test@x");
+        fs::create_dir(&legacy).unwrap();
+        let id = Uuid::new_v4();
+        let taken = format!("mail-{id}");
+        let occupied = HashSet::from(["mail".to_string()]);
+        fs::create_dir(scratch.path().join(&taken)).unwrap();
+        let first = reserve_store(scratch.path(), id, &occupied, true).unwrap();
+        let second = reserve_store(scratch.path(), id, &occupied, false).unwrap();
+        assert_eq!(first, format!("{taken}-1"));
+        assert_eq!(second, format!("{taken}-2"));
+        assert!(legacy.is_dir());
+    }
 }
