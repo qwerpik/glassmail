@@ -224,16 +224,20 @@ pub fn list(account: &str, folder: &str) -> Result<Vec<Summary>, String> {
     Ok(out)
 }
 
-/// Summaries for some messages of a folder, in the order given (search results).
-pub fn summaries(account: &str, folder: &str, keys: &[String]) -> Result<Vec<Summary>, String> {
+/// Summaries for some messages, given as (folder, key), in the order given
+/// (search results, which can come from several folders).
+pub fn summaries(account: &str, hits: &[(String, String)]) -> Result<Vec<Summary>, String> {
     let root = root(account)?;
-    let dir = folder_dir(&root, folder).ok_or_else(|| format!("Unknown folder {folder}"))?;
     let threads = threads(&root);
     let now = Local::now();
-    let mut found: HashMap<String, Summary> =
-        metas(&dir).into_iter().map(|(e, m)| summary(folder, e, m, &threads, &now)).map(|s| (s.id.clone(), s)).collect();
+    let folders: HashSet<&str> = hits.iter().map(|(f, _)| f.as_str()).collect();
+    let mut found: HashMap<(String, String), Summary> = HashMap::new();
+    for folder in folders {
+        let Some(dir) = folder_dir(&root, folder) else { continue };
+        found.extend(metas(&dir).into_iter().map(|(e, m)| summary(folder, e, m, &threads, &now)).map(|s| ((s.folder.clone(), s.id.clone()), s)));
+    }
     save_cache();
-    Ok(keys.iter().filter_map(|k| found.remove(k)).collect())
+    Ok(hits.iter().filter_map(|hit| found.remove(hit)).collect())
 }
 
 /// Every message of the conversation `id` belongs to, oldest first, from all

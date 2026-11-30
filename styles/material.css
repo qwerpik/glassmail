@@ -425,6 +425,14 @@ kbd {
 .gm-row__count { flex: none; padding: 0 6px; border-radius: var(--shape-full); background: var(--surface-container-highest); font: 700 11px/18px var(--font-sans); color: var(--on-surface-variant); font-variant-numeric: tabular-nums; }
 .gm-row.is-unread .gm-row__from { font-weight: 800; }
 .gm-row__mark { display: inline-flex; color: var(--on-surface-variant); }
+.gm-row__folder {
+  padding: 0 8px;
+  border-radius: var(--shape-full);
+  background: var(--hue, var(--surface-container-highest));
+  color: var(--on-hue, var(--on-surface-variant));
+  font: 700 11px/18px var(--font-sans);
+  font-variation-settings: "ROND" 100;
+}
 .gm-row__date {
   display: inline-flex;
   align-items: center;

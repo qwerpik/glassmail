@@ -303,8 +303,8 @@ async fn list_messages(account: String, folder: String) -> Result<Vec<maildir::S
 #[tauri::command]
 async fn search(account: String, folder: String, query: String) -> Result<Vec<maildir::Summary>, String> {
     blocking(move || {
-        let keys = index::search(&account, &folder, &query)?;
-        maildir::summaries(&account, &folder, &keys)
+        let hits = index::search(&account, &folder, &query)?;
+        maildir::summaries(&account, &hits)
     })
     .await
 }

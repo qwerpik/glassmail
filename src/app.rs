@@ -355,16 +355,6 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
         });
     };
     load();
-    let talk = LocalResource::new(move || {
-        let (p, id) = (place.get_untracked(), selected.get());
-        generation.track();
-        async move {
-            match id {
-                Some(id) => api::conversation(p.account, p.folder, id.clone()).await.map(|list| Some((id, list))),
-                None => Ok(None),
-            }
-        }
-    });
     let refresh = move || {
         load();
         mailboxes.refetch();
@@ -437,6 +427,20 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
         rows.with(|r| r.iter().find(|row| row.ids.contains(&id)).cloned())
             .or_else(|| all.with(|l| l.iter().find(|m| m.id == id).cloned().map(single)))
     });
+    let talk = LocalResource::new(move || {
+        let (p, id) = (place.get_untracked(), selected.get());
+        generation.track();
+        async move {
+            match id {
+                Some(id) => {
+                    // A search in all folders can open a message from another one.
+                    let folder = current.get_untracked().map_or(p.folder, |r| r.lead.folder);
+                    api::conversation(p.account, folder, id.clone()).await.map(|list| Some((id, list)))
+                }
+                None => Ok(None),
+            }
+        }
+    });
 
     Effect::new(move |_| {
         let q = query.get();
@@ -495,11 +499,11 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
     let tell = Callback::new(move |(text, action): (String, Option<ToastAction>)| show(text, action));
     let reader = Reader { place, dark, original_colors, settings, allowed, has_html, tell };
 
-    let change = move |ids: Vec<String>, add: &'static str, remove: &'static str| {
+    let change = move |folder: String, ids: Vec<String>, add: &'static str, remove: &'static str| {
         let p = place.get_untracked();
         spawn_local(async move {
             for id in ids {
-                if let Err(e) = api::set_flags(p.account.clone(), p.folder.clone(), id, add, remove).await {
+                if let Err(e) = api::set_flags(p.account.clone(), folder.clone(), id, add, remove).await {
                     show(e, None);
                     break;
                 }
@@ -508,6 +512,10 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
         });
     };
     let ids_where = move |row: &Row, test: fn(&Summary) -> bool| {
+        // A search result from another folder is one message, not in `all`.
+        if place.with_untracked(|p| p.folder != row.lead.folder) {
+            return if test(&row.lead) { row.ids.clone() } else { Vec::new() };
+        }
         all.with_untracked(|l| l.iter().filter(|m| test(m) && row.ids.contains(&m.id)).map(|m| m.id.clone()).collect::<Vec<_>>())
     };
     let dark_mail = move || settings.with_untracked(|s| s.as_ref().is_none_or(|s| s.look.dark_mail));
@@ -523,14 +531,15 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
             return;
         }
         let ids = ids_where(row, |m| m.unread);
+        let folder = row.lead.folder.clone();
         match settings.with_untracked(|s| s.as_ref().map_or(MarkRead::Open, |s| s.reading.mark_read)) {
-            MarkRead::Open => change(ids, "S", ""),
+            MarkRead::Open => change(folder, ids, "S", ""),
             MarkRead::Delay => {
                 let lead = row.lead.id.clone();
                 set_timeout(
                     move || {
                         if selected.get_untracked().as_deref() == Some(lead.as_str()) {
-                            change(ids, "S", "");
+                            change(folder, ids, "S", "");
                         }
                     },
                     READ_DELAY,
@@ -541,11 +550,13 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
     };
     let toggle_unread = move || {
         let Some(row) = current.get_untracked() else { return };
-        if row.unread { change(ids_where(&row, |m| m.unread), "S", "") } else { change(vec![row.lead.id], "", "S") }
+        let folder = row.lead.folder.clone();
+        if row.unread { change(folder, ids_where(&row, |m| m.unread), "S", "") } else { change(folder, vec![row.lead.id], "", "S") }
     };
     let toggle_flag = move || {
         let Some(row) = current.get_untracked() else { return };
-        if row.flagged { change(ids_where(&row, |m| m.flagged), "", "F") } else { change(vec![row.lead.id], "F", "") }
+        let folder = row.lead.folder.clone();
+        if row.flagged { change(folder, ids_where(&row, |m| m.flagged), "", "F") } else { change(folder, vec![row.lead.id], "F", "") }
     };
     // Keeps row `i` in view when the keyboard moves to it.
     let reveal = move |i: usize| {
@@ -571,7 +582,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
     // Moves the open row, opens the one after it, and offers Undo.
     let move_current = move |to: String| {
         let Some(row) = current.get_untracked() else { return };
-        let from = place.get_untracked();
+        let from = Place { folder: row.lead.folder.clone(), ..place.get_untracked() };
         if to == from.folder {
             return;
         }
@@ -615,7 +626,8 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
             }
         });
     };
-    let in_folder = move |name: &str| place.with_untracked(|p| p.folder == name);
+    // The open message's folder (a search in all folders can reach others), else the one shown.
+    let in_folder = move |name: &str| current.with_untracked(|c| c.as_ref().map(|r| r.lead.folder == name)).unwrap_or_else(|| place.with_untracked(|p| p.folder == name));
     let archive = move || move_current(if in_folder("Archive") { "Inbox" } else { "Archive" }.into());
     let trash = move || {
         if in_folder("Trash") {
@@ -636,7 +648,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
             return;
         }
         let p = place.get_untracked();
-        match current.get_untracked().filter(|_| p.folder == "Drafts") {
+        match current.get_untracked().filter(|r| r.lead.folder == "Drafts") {
             Some(row) => spawn_local(async move { start(api::resume_draft(p.account, row.lead.id).await) }),
             None => spawn_local(async move { start(api::new_draft(p.account).await) }),
         }
@@ -652,7 +664,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
             Some(Ok(Some((_, list)))) if conversations() => list.last().cloned(),
             _ => None,
         };
-        let (folder, id) = newest.map_or((p.folder.clone(), row.lead.id.clone()), |m| (m.folder, m.id));
+        let (folder, id) = newest.map_or((row.lead.folder.clone(), row.lead.id.clone()), |m| (m.folder, m.id));
         spawn_local(async move { start(api::answer(p.account, folder, id, mode).await) });
     };
     let compose_closed = Callback::new(move |said: Option<String>| {
@@ -878,7 +890,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
 
     // The floating toolbar under the open message, with Reply beside it.
     let toolbar = move || {
-        let here = move |name: &str| place.with(|p| p.folder == name);
+        let here = move |name: &str| current.with(|c| c.as_ref().map(|r| r.lead.folder == name)).unwrap_or_else(|| place.with(|p| p.folder == name));
         let unread = move || current.with(|c| c.as_ref().is_some_and(|r| r.unread));
         let flagged = move || current.with(|c| c.as_ref().is_some_and(|r| r.flagged));
         view! {
@@ -1084,15 +1096,15 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                                 node_ref=search_box
                                 type="search"
                                 placeholder="Search"
-                                aria-label="Search this folder; from:, has:attachment, after: and before: narrow it down"
-                                title="from:anna  to:  subject:  has:attachment  is:unread  is:flagged  after:2026-10  before:2026-10-15"
+                                aria-label="Search this folder; from:, has:attachment, after: and before: narrow it down, in:all looks in every folder"
+                                title="from:anna  to:  subject:  has:attachment  is:unread  is:flagged  after:2026-10  before:2026-10-15  in:all  in:sent"
                                 prop:value=move || query.get()
                                 on:input=move |ev| query.set(event_target_value(&ev))
                             />
                             <kbd>{move || key(Action::Search)}</kbd>
                         </label>
                         <div class="gm-chips" role="group" aria-label="Show only">
-                            {[(search::FLAGS[0], "Unread", "mark_email_unread", 0), (search::FLAGS[1], "Flagged", "flag", 1), (search::FLAGS[2], "Attachments", "attach_file", 6)]
+                            {[(search::FLAGS[0], "Unread", "mark_email_unread", 0), (search::FLAGS[1], "Flagged", "flag", 1), (search::FLAGS[2], "Attachments", "attach_file", 6), ("in:all", "All folders", "folder", 3)]
                                 .into_iter()
                                 .map(|(flag, label, glyph, hue)| {
                                     let on = move || query.with(|q| q.split_whitespace().any(|t| t.eq_ignore_ascii_case(flag)));
@@ -1141,7 +1153,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                                     <For
                                         each=move || window.get()
                                         key=|(i, r)| (*i, r.lead.id.clone(), r.unread, r.flagged, r.ids.len())
-                                        children=move |(i, r)| row(i, r, selected, open)
+                                        children=move |(i, r)| row(i, r, selected, open, place.with_untracked(|p| p.folder.clone()))
                                     />
                                 </div>
                             }
@@ -1194,7 +1206,8 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                 .and_then(|list| list.into_iter().find(|b| b.account == p.account))
                 .map(|b| b.folders.into_iter().map(|f| f.name).collect())
                 .unwrap_or_default();
-            folder_picker(names, p.folder, picker, move_current)
+            let from = current.get_untracked().map_or(p.folder, |r| r.lead.folder);
+            folder_picker(names, from, picker, move_current)
         })}
         {move || confirm_empty.get().then(|| {
             let f = place.with_untracked(|p| p.folder.clone());
@@ -1541,7 +1554,9 @@ fn folder_picker(
     }
 }
 
-fn row(i: usize, r: Row, selected: RwSignal<Option<String>>, open: impl Fn(&Row) + Copy + 'static) -> impl IntoView {
+fn row(i: usize, r: Row, selected: RwSignal<Option<String>>, open: impl Fn(&Row) + Copy + 'static, shown: String) -> impl IntoView {
+    // Found by a search in all folders: say where it is.
+    let elsewhere = (r.lead.folder != shown).then(|| r.lead.folder.clone());
     let ids = r.ids.clone();
     let is_selected = move || selected.with(|s| s.as_ref().is_some_and(|id| ids.contains(id))).to_string();
     let m = r.lead.clone();
@@ -1565,6 +1580,7 @@ fn row(i: usize, r: Row, selected: RwSignal<Option<String>>, open: impl Fn(&Row)
                 {(n > 1).then(|| view! { <span class="gm-row__count" title=label>{n}</span> })}
             </span>
             <span class="gm-row__date">
+                {elsewhere.map(|f| view! { <span class="gm-row__folder" data-hue=folder_hue(&f)>{f.clone()}</span> })}
                 {m.attachment.then(|| view! { <span class="gm-row__mark" title="Has attachments">{icon("attach_file")}</span> })}
                 {flagged.then(|| view! { <span class="gm-row__flag" title="Flagged"><span class="gm-ico" inner_html=icons::filled("flag")></span></span> })}
                 {m.date}

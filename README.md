@@ -38,7 +38,7 @@ With more than one account, each has its avatar at the top of the rail with its 
 
 While writing, Ctrl+Enter sends and Esc closes, keeping the draft in Drafts. To, Cc and Bcc suggest people from your mail as you type (people you've written to first); ↑/↓ pick and Enter or Tab takes one.
 
-Search takes words (the start of a word is enough, accents don't matter) and these filters: `from:anna`, `to:`, `subject:`, `has:attachment`, `is:unread`, `is:flagged`, `after:2026-10`, `before:2026-10-15`.
+Search takes words (the start of a word is enough, accents don't matter) and these filters: `from:anna`, `to:`, `subject:`, `has:attachment`, `is:unread`, `is:flagged`, `after:2026-10`, `before:2026-10-15`. It looks in the folder you're in; `in:all` (or the All folders chip) looks in every folder of the account, and `in:sent` in one other folder. Results from another folder carry its name.
 
 HTML mail is shown in a sandboxed frame without scripts. Pictures sent inside a message show; pictures from the internet stay blocked until you allow them for the message or the sender.
 

@@ -3,7 +3,8 @@
 //! must start a word in the sender, subject or body (case and diacritics
 //! don't matter); sender hits rank above subject hits, subject above body,
 //! newest first within a rank. `from:`, `to:`, `subject:`, `has:attachment`,
-//! `is:unread`, `is:flagged`, `after:` and `before:` narrow it down.
+//! `is:unread`, `is:flagged`, `after:` and `before:` narrow it down, and
+//! `in:all` (or `in:` a folder's name) looks beyond the folder shown.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -59,22 +60,43 @@ struct Open {
 
 static OPEN: LazyLock<Mutex<HashMap<PathBuf, Open>>> = LazyLock::new(Default::default);
 
-/// Keys of the messages in `folder` that match `query`, best first.
-pub fn search(account: &str, folder: &str, query: &str) -> Result<Vec<String>, String> {
+/// The messages that match `query`, best first, as (folder, key): in
+/// `folder`, unless the query says `in:all` or `in:` another folder.
+pub fn search(account: &str, folder: &str, query: &str) -> Result<Vec<(String, String)>, String> {
     let root = maildir::root(account)?;
+    let folders: Vec<String> = maildir::folder_dirs(&root).into_iter().map(|(name, _)| name).collect();
+    let within = scope(query, folder, &folders);
     let mut all = OPEN.lock().map_err(|e| e.to_string())?;
     if !all.contains_key(&root) {
         all.insert(root.clone(), open(&root).map_err(|e| format!("The search index can't be opened: {e}"))?);
     }
     let open = all.get_mut(&root).ok_or("The search index isn't open")?;
     sync(open, &root).map_err(|e| format!("The search index can't be updated: {e}"))?;
-    query_open(open, folder, query)
+    query_open(open, within.as_deref(), query)
 }
 
-fn query_open(open: &mut Open, folder: &str, query: &str) -> Result<Vec<String>, String> {
+/// The folder a search looks in: the one shown, the one `in:` names (its
+/// name in any case), or every folder (None) for `in:all`.
+fn scope(query: &str, shown: &str, folders: &[String]) -> Option<String> {
+    let asked = query.split_whitespace().filter_map(|w| w.split_once(':')).filter(|(k, _)| k.eq_ignore_ascii_case("in")).map(|(_, v)| v).next_back();
+    match asked {
+        None | Some("") => Some(shown.to_string()),
+        Some(v) if ["all", "anywhere", "*"].iter().any(|a| v.eq_ignore_ascii_case(a)) => None,
+        Some(v) => Some(folders.iter().find(|f| f.eq_ignore_ascii_case(v)).cloned().unwrap_or_else(|| v.to_string())),
+    }
+}
+
+fn query_open(open: &mut Open, folder: Option<&str>, query: &str) -> Result<Vec<(String, String)>, String> {
     let parsed = Parsed::read(query, &mut open.analyzer);
     let f = open.fields;
-    let mut must: Vec<(Occur, Box<dyn Query>)> = vec![filter(TermQuery::new(Term::from_field_text(f.folder, folder), IndexRecordOption::Basic))];
+    let mut must: Vec<(Occur, Box<dyn Query>)> = Vec::new();
+    if let Some(folder) = folder {
+        must.push(filter(TermQuery::new(Term::from_field_text(f.folder, folder), IndexRecordOption::Basic)));
+    }
+    if must.is_empty() && parsed.is_empty() {
+        // `in:all` alone: everything, newest first.
+        must.push((Occur::Must, Box::new(tantivy::query::AllQuery)));
+    }
     for word in &parsed.words {
         let sides: Vec<Box<dyn Query>> = [(f.from, 3.0), (f.subject, 2.0), (f.body, 1.0)]
             .into_iter()
@@ -95,7 +117,7 @@ fn query_open(open: &mut Open, folder: &str, query: &str) -> Result<Vec<String>,
     }
     let searcher = open.reader.searcher();
     let hits = searcher.search(&BooleanQuery::new(must), &TopDocs::with_limit(LIMIT).order_by_score()).map_err(|e| e.to_string())?;
-    let mut found: Vec<(i64, i64, String)> = Vec::with_capacity(hits.len());
+    let mut found: Vec<(i64, i64, String, String)> = Vec::with_capacity(hits.len());
     for (score, address) in hits {
         let doc: TantivyDocument = searcher.doc(address).map_err(|e| e.to_string())?;
         let text = |field| doc.get_first(field).and_then(|v| v.as_str()).unwrap_or_default().to_string();
@@ -104,10 +126,13 @@ fn query_open(open: &mut Open, folder: &str, query: &str) -> Result<Vec<String>,
             continue;
         }
         let date = doc.get_first(f.date).and_then(|v| v.as_i64()).unwrap_or_default();
-        found.push(((score * 10.0).round() as i64, date, text(f.key)));
+        // The folder isn't stored on its own; the id starts with it.
+        let id = text(f.id);
+        let folder = id.split_once('\u{1}').map(|(folder, _)| folder.to_string()).unwrap_or_default();
+        found.push(((score * 10.0).round() as i64, date, folder, text(f.key)));
     }
     found.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
-    Ok(found.into_iter().map(|(_, _, key)| key).collect())
+    Ok(found.into_iter().map(|(_, _, folder, key)| (folder, key)).collect())
 }
 
 /// Brings every Maildir's index up to date; run at start, so the first
@@ -251,6 +276,19 @@ struct Parsed {
 }
 
 impl Parsed {
+    /// Nothing to match on: no words and no filters.
+    fn is_empty(&self) -> bool {
+        self.words.is_empty()
+            && self.from.is_empty()
+            && self.to.is_empty()
+            && self.subject.is_empty()
+            && !self.attachment
+            && !self.unread
+            && !self.flagged
+            && self.after.is_none()
+            && self.before.is_none()
+    }
+
     fn read(query: &str, analyzer: &mut TextAnalyzer) -> Parsed {
         let mut out = Parsed::default();
         let mut fold = |text: &str| {
@@ -272,6 +310,8 @@ impl Parsed {
                 ("is", "flagged") => out.flagged = true,
                 ("after", v) if day(v).is_some() => out.after = day(v),
                 ("before", v) if day(v).is_some() => out.before = day(v),
+                // Where to look; `scope` reads it.
+                ("in", _) => {}
                 _ => out.words.extend(fold(part)),
             }
         }
@@ -305,6 +345,15 @@ mod tests {
         assert!(day("2026-13").is_none());
     }
 
+    #[test]
+    fn in_picks_the_folder() {
+        let folders = ["Inbox".to_string(), "Sent".to_string()];
+        assert_eq!(scope("lunch", "Inbox", &folders).as_deref(), Some("Inbox"));
+        assert_eq!(scope("lunch in:all", "Inbox", &folders), None);
+        assert_eq!(scope("in:sent lunch", "Inbox", &folders).as_deref(), Some("Sent"));
+        assert_eq!(scope("in:Nowhere", "Inbox", &folders).as_deref(), Some("Nowhere"));
+    }
+
     /// Indexes a small Maildir and finds by sender, body, filters and folder.
     #[test]
     fn finds_mail() {
@@ -320,7 +369,7 @@ mod tests {
         let mut open = open_dir(&base.join("index")).unwrap();
         let mut found = |q: &str| -> Vec<String> {
             sync(&mut open, &root).unwrap();
-            query_open(&mut open, "Inbox", q).unwrap()
+            query_open(&mut open, Some("Inbox"), q).unwrap().into_iter().map(|(_, key)| key).collect()
         };
         // Sender first, then subject, then body.
         assert_eq!(found("zof"), ["1.a", "2.b", "3.c"]);
@@ -330,6 +379,13 @@ mod tests {
         assert_eq!(found("from:bob"), ["2.b"]);
         fs::remove_file(root.join("cur/2.b:2,")).unwrap();
         assert_eq!(found("zofia"), ["1.a", "3.c"]);
+        // in:all reaches other folders; a folder alone finds nothing there.
+        fs::create_dir_all(root.join(".Sent/cur")).unwrap();
+        fs::write(root.join(".Sent/cur/4.d:2,S"), "From: Me <me@x.org>\nSubject: Re: Plans\nDate: Thu, 22 Oct 2026 10:00:00 +0000\n\nFriday works.").unwrap();
+        assert_eq!(found("friday"), ["1.a"]);
+        let everywhere: Vec<(String, String)> = query_open(&mut open, None, "friday").unwrap();
+        assert_eq!(everywhere, [("Sent".to_string(), "4.d".to_string()), ("Inbox".to_string(), "1.a".to_string())]);
+        assert_eq!(query_open(&mut open, None, "").unwrap().len(), 3);
         fs::remove_dir_all(&base).unwrap();
     }
 }
