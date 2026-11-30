@@ -28,7 +28,7 @@ glassmail makes no other connections.
 
 ## Deleting your data
 
-Removing an account in Settings stops glassmail from using it. Uninstalling glassmail deletes its mail folder, settings and stored passwords from the device. Mail that is still on your mail server stays there; glassmail does not control it.
+Removing an account in Settings stops glassmail from using it. On Android, uninstalling glassmail deletes its mail folder, settings and stored passwords. On Linux and Windows, delete the glassmail folders listed in the README and the glassmail entries in the system password store. Mail that is still on your mail server stays there; glassmail does not control it.
 
 ## Children
 

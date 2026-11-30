@@ -57,7 +57,7 @@ Gmail działa przez IMAP z hasłem do aplikacji. glassmail to wolne oprogramowan
 - Data collected: none.
 - Data shared: none.
 - Data is encrypted in transit: yes (TLS to the user's own mail servers).
-- Users can request data deletion: not applicable, nothing is collected; uninstalling removes everything stored on the device.
+- Users can request data deletion: not applicable, nothing is collected; on Android, uninstalling removes everything glassmail stored on the device.
 - Privacy policy URL: the `PRIVACY.md` page of the public repository (for example https://github.com/qwerpik/glassmail/blob/main/PRIVACY.md).
 
 ## Category and tags
