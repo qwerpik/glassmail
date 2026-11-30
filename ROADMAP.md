@@ -103,7 +103,7 @@ The liquid-glass look is replaced (glass's own items under Design polish are dro
 - [x] Theme follows the desktop (Omarchy colours, light or dark per theme)
 - [x] Theme setting: follow the desktop, or force light or dark
 - [x] Unslop pass: quiet neutral glass, 4px grid, weights 400/500, the desktop's monospace for dates and counts
-- [ ] Sheet and selection animations, respecting reduced motion (the compose sheet has one)
+- [x] Sheet and selection animations, respecting reduced motion: sheets, dialogs, the toolbar and the cover come in on springs, rows take and lose the selection smoothly with a hover layer, messages unfold in a conversation (closing still cuts)
 - [ ] Accessibility pass: screen reader labels, focus order, contrast in both themes
 - [ ] Translations, Polish first
 

@@ -417,7 +417,9 @@ kbd {
   background-color: transparent;
   color: var(--on-surface);
   cursor: default;
+  transition: background-color var(--spring-fast-effects-ms) var(--spring-fast-effects), color var(--spring-fast-effects-ms) var(--spring-fast-effects), border-radius var(--spring-fast-spatial-ms) var(--spring-fast-spatial);
 }
+.gm-row:not([aria-selected="true"]):hover { background-color: color-mix(in srgb, var(--on-surface) 6%, transparent); }
 .gm-row[aria-selected="true"] { background-color: var(--primary-container); color: var(--on-primary-container); border-radius: var(--shape-xl); }
 .gm-row > .gm-avatar { grid-row: 1 / 4; align-self: start; margin-top: 2px; }
 .gm-row__from { display: flex; align-items: baseline; gap: 8px; min-width: 0; font: 600 15px/20px var(--font-sans); font-variation-settings: "ROND" 60; }
@@ -624,6 +626,9 @@ kbd {
 /* ── Messages of the open conversation (one, when it isn't one) ─────── */
 .gm-msg { margin: 0 16px; border-bottom: 1px solid var(--outline-variant); }
 .gm-msg:last-child { border-bottom: 0; }
+/* A message opening in a conversation unfolds under its header. */
+.gm-msg__meta, .gm-msg__meta ~ * { animation: gm-unfold var(--spring-spatial-ms) var(--spring-spatial); }
+@keyframes gm-unfold { from { opacity: 0; translate: 0 -8px; } }
 .gm-msg__head {
   display: flex;
   align-items: center;
