@@ -470,9 +470,17 @@ pub fn SettingsSheet(
         }
     };
 
+    // Keyboard and screen reader focus moves into the sheet when it opens.
+    let sheet = NodeRef::<leptos::html::Section>::new();
+    Effect::new(move |_| {
+        if let Some(el) = sheet.get() {
+            let _ = el.focus();
+        }
+    });
+
     view! {
         <div class="gm-sheet-backdrop" on:click=move |_| cancel()></div>
-        <section class="gm-sheet gm-card" role="dialog" aria-modal="true" aria-label="Settings">
+        <section class="gm-sheet gm-card" node_ref=sheet tabindex="-1" role="dialog" aria-modal="true" aria-label="Settings">
             <h2>"Settings"</h2>
             <nav class="gm-tabs" role="tablist">
                 {TABS

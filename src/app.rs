@@ -1028,12 +1028,19 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                                         .map(|f| {
                                             let (account, name) = (account.clone(), f.name.clone());
                                             let hue = folder_hue(&f.name);
+                                            let label = if f.unread > 0 { format!("{}, {} unread", f.name, f.unread) } else { f.name.clone() };
                                             let here = Memo::new({
                                                 let (account, name) = (account.clone(), name.clone());
                                                 move |_| place.with(|p| p.account == account && p.folder == name)
                                             });
                                             view! {
-                                                <button class="gm-folder" data-hue=hue aria-current=move || here.get().then_some("page") on:click=move |_| pick(account.clone(), name.clone())>
+                                                <button
+                                                    class="gm-folder"
+                                                    data-hue=hue
+                                                    aria-label=label
+                                                    aria-current=move || here.get().then_some("page")
+                                                    on:click=move |_| pick(account.clone(), name.clone())
+                                                >
                                                     <span class="gm-folder__icon">{nav_icon(folder_icon(&f.name))}</span>
                                                     <span class="gm-folder__name">{f.name}</span>
                                                     {(f.unread > 0).then(|| view! { <span class="gm-folder__count">{f.unread}</span> })}
@@ -1132,7 +1139,14 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                                 .collect_view()}
                         </div>
                     </header>
-                    <div class="gm-list" node_ref=list_box role="listbox" aria-label="Messages" on:scroll=move |_| {
+                    <div
+                        class="gm-list"
+                        node_ref=list_box
+                        role="listbox"
+                        tabindex="0"
+                        aria-label=move || format!("Messages in {}", place.with(|p| p.folder.clone()))
+                        aria-activedescendant=move || selected.get().map(|id| format!("row-{id}"))
+                        on:scroll=move |_| {
                         if let Some(el) = list_box.get_untracked() {
                             scroll.set(el.scroll_top());
                         }
@@ -1212,13 +1226,20 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
         {move || confirm_empty.get().then(|| {
             let f = place.with_untracked(|p| p.folder.clone());
             let n = all.with_untracked(Vec::len);
+            // Focus starts on the safe choice.
+            let cancel = NodeRef::<html::Button>::new();
+            Effect::new(move |_| {
+                if let Some(b) = cancel.get() {
+                    let _ = b.focus();
+                }
+            });
             view! {
                 <div class="gm-sheet-backdrop" on:click=move |_| confirm_empty.set(false)></div>
                 <section class="gm-confirm gm-card" role="alertdialog" aria-modal="true" aria-label=format!("Empty {f}")>
                     <h2>{format!("Empty {f}?")}</h2>
                     <p>{format!("{} will be deleted for good. This can’t be undone.", count(n, "message"))}</p>
                     <div class="gm-card__actions">
-                        <button class="gm-btn" on:click=move |_| confirm_empty.set(false)>"Cancel"</button>
+                        <button class="gm-btn" node_ref=cancel on:click=move |_| confirm_empty.set(false)>"Cancel"</button>
                         <button class="gm-btn gm-btn--danger" on:click=move |_| empty_now()>"Delete for good"</button>
                     </div>
                 </section>
@@ -1575,6 +1596,7 @@ fn row(i: usize, r: Row, selected: RwSignal<Option<String>>, open: impl Fn(&Row)
             on:click=move |_| open(&r)
         >
             {avatar(&m.from)}
+            <span class="gm-sr">{[unread.then_some("Unread"), flagged.then_some("Flagged"), m.attachment.then_some("With attachments"), elsewhere.as_deref().map(|_| "In another folder")].into_iter().flatten().collect::<Vec<_>>().join(", ")}</span>
             <span class="gm-row__from">
                 <span class="gm-row__name">{m.from}</span>
                 {(n > 1).then(|| view! { <span class="gm-row__count" title=label>{n}</span> })}

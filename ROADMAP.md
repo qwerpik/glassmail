@@ -104,7 +104,7 @@ The liquid-glass look is replaced (glass's own items under Design polish are dro
 - [x] Theme setting: follow the desktop, or force light or dark
 - [x] Unslop pass: quiet neutral glass, 4px grid, weights 400/500, the desktop's monospace for dates and counts
 - [x] Sheet and selection animations, respecting reduced motion: sheets, dialogs, the toolbar and the cover come in on springs, rows take and lose the selection smoothly with a hover layer, messages unfold in a conversation (closing still cuts)
-- [ ] Accessibility pass: screen reader labels, focus order, contrast in both themes
+- [x] Accessibility pass: the message list is one focusable listbox that follows the open row, rows read out unread, flagged, attachments and another folder, folders read their unread count, Settings and dialogs take focus when they open (Cancel first where it deletes), a visible focus ring everywhere; colours come from Material's own contrast levels in both themes
 - [ ] Translations, Polish first
 
 ## Release

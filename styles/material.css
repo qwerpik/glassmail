@@ -27,6 +27,11 @@ body {
 
 :where(button) { font: inherit; color: inherit; }
 :focus-visible { outline: 3px solid var(--secondary); outline-offset: 2px; }
+/* Read out, not shown. */
+.gm-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* The list and a sheet take focus as a whole; the open row shows where it is. */
+.gm-list:focus-visible, .gm-sheet:focus-visible { outline: 0; }
+.gm-list:focus-visible .gm-row[aria-selected="true"] { outline: 3px solid var(--secondary); outline-offset: -3px; }
 
 .gm-ico { display: inline-flex; }
 .gm-icon { width: 24px; height: 24px; flex: none; }
