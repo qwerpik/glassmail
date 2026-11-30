@@ -92,7 +92,7 @@ root += [
     '--font-sans: "Google Sans Flex", "Google Sans", Roboto, system-ui, sans-serif',
     # Headlines: heavy, wide and round, the Expressive voice.
     '--display-weight: 800',
-    '--display-stretch: 118%',
+    '--display-stretch: 100%',
     '--font-mono: ui-monospace, monospace',
     "--elevation-1: 0 1px 2px rgb(0 0 0 / .3), 0 1px 3px 1px rgb(0 0 0 / .15)",
     "--elevation-2: 0 1px 2px rgb(0 0 0 / .3), 0 2px 6px 2px rgb(0 0 0 / .15)",

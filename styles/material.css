@@ -112,7 +112,7 @@ kbd {
   color: var(--on-tertiary-container);
   box-shadow: var(--elevation-2);
   font: 700 17px/24px var(--font-sans);
-  font-stretch: 110%;
+  font-stretch: 100%;
   font-variation-settings: "ROND" 100;
   cursor: pointer;
 }
@@ -495,7 +495,7 @@ kbd {
   height: 48px;
   color: var(--on-hue);
   font: 800 19px/1 var(--font-sans);
-  font-stretch: 112%;
+  font-stretch: 100%;
   font-variation-settings: "ROND" 100;
   user-select: none;
 }
@@ -824,7 +824,7 @@ kbd {
 .gm-wordmark {
   margin: 0;
   font: 900 72px/76px var(--font-sans);
-  font-stretch: 125%;
+  font-stretch: 100%;
   font-variation-settings: "ROND" 100;
   letter-spacing: -0.02em;
   color: var(--on-surface);
