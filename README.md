@@ -32,6 +32,9 @@ Over POP3, mail stays on the server for `keep_days` (default 14) after glassmail
 | `f` | forward | `s` | flag |
 | `z` | undo the last move | `R` | check for mail now |
 | `,` | Settings | `?` | the tour |
+| `` ` `` | next account | Ctrl+1 … Ctrl+9 | straight to that account |
+
+With more than one account, each has its avatar at the top of the rail with its unread count; a click, `` ` `` or Ctrl+1 … Ctrl+9 switches, and each account comes back to the folder you left it in. The rail shows that account's folders, the list says which account it is, and a new message goes out from it. The + beside the avatars adds another account.
 
 While writing, Ctrl+Enter sends and Esc closes, keeping the draft in Drafts. To, Cc and Bcc suggest people from your mail as you type (people you've written to first); ↑/↓ pick and Enter or Tab takes one.
 

@@ -97,6 +97,61 @@ fn folder_hue(name: &str) -> u32 {
     }
 }
 
+/// One avatar per account above the folders, with its Inbox's unread count;
+/// a click or Ctrl+1 … Ctrl+9 shows that account. The + adds another.
+fn account_switcher(
+    list: Vec<api::Mailbox>,
+    here: Memo<String>,
+    switch_to: impl Fn(String) + Copy + 'static,
+    add: impl Fn() + Copy + 'static,
+    keymap: Memo<Vec<(Action, String)>>,
+) -> impl IntoView {
+    let next = move || keys::show(&keymap.with(|m| keys::key_of(m, Action::NextAccount)));
+    view! {
+        <div class="gm-switcher">
+            <div class="gm-switcher__row" role="tablist" aria-label="Accounts">
+                {list
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, b)| {
+                        let address = b.account.clone();
+                        let unread = b.folders.iter().find(|f| f.name == "Inbox").map_or(0, |f| f.unread);
+                        let on = {
+                            let address = address.clone();
+                            move || here.with(|h| *h == address)
+                        };
+                        let tip = {
+                            let address = address.clone();
+                            move || if i < 9 { format!("{address} (Ctrl+{})", i + 1) } else { address.clone() }
+                        };
+                        let label = if unread > 0 { format!("{address}, {unread} unread") } else { address.clone() };
+                        view! {
+                            <button
+                                class="gm-switcher__account"
+                                role="tab"
+                                aria-selected=move || on().to_string()
+                                aria-label=label
+                                data-tip=tip
+                                on:click={
+                                    let address = address.clone();
+                                    move |_| switch_to(address.clone())
+                                }
+                            >
+                                {avatar(&address)}
+                                {(unread > 0).then(|| view! { <span class="gm-switcher__count">{if unread > 99 { "99+".to_string() } else { unread.to_string() }}</span> })}
+                            </button>
+                        }
+                    })
+                    .collect_view()}
+                <button class="gm-switcher__account gm-switcher__add" aria-label="Add an account" data-tip="Add an account" on:click=move |_| add()>
+                    {icon("add")}
+                </button>
+            </div>
+            <p class="gm-sidebar__account" data-tip=move || format!("Next account ({})", next())>{move || here.get()}</p>
+        </div>
+    }
+}
+
 fn greeting() -> &'static str {
     match js_sys::Date::new_0().get_hours() {
         5..=11 => "Good morning",
@@ -624,6 +679,54 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
         });
     });
 
+    let pick = move |account: String, name: String| {
+        if place.with_untracked(|p| p.account == account && p.folder == name) {
+            return;
+        }
+        selected.set(None);
+        query.set(String::new());
+        place.set(Place { account, folder: name });
+        load();
+        if let Some(el) = list_box.get_untracked() {
+            el.set_scroll_top(0);
+        }
+    };
+    // Each account opens on the folder it was left in, Inbox the first time.
+    let left_in = StoredValue::new(HashMap::<String, String>::new());
+    let switch_to = move |account: String| {
+        let here = place.get_untracked();
+        if here.account == account {
+            return;
+        }
+        left_in.update_value(|m| {
+            m.insert(here.account.clone(), here.folder.clone());
+        });
+        let remembered = left_in.with_value(|m| m.get(&account).cloned());
+        let exists = |name: &str| {
+            mailboxes.get_untracked().and_then(Result::ok).is_some_and(|list| {
+                list.iter().any(|b| b.account == account && b.folders.iter().any(|f| f.name == name))
+            })
+        };
+        let folder = remembered.filter(|f| exists(f)).unwrap_or_else(|| "Inbox".into());
+        pick(account, folder);
+    };
+    // The accounts in the rail, in order, and the one shown now.
+    let rail_accounts = Memo::new(move |_| {
+        mailboxes.with(|m| m.as_ref().and_then(|r| r.as_ref().ok()).map(|l| l.iter().map(|b| b.account.clone()).collect::<Vec<_>>()).unwrap_or_default())
+    });
+    let shown_accounts = move || rail_accounts.get_untracked();
+    let this_account = Memo::new(move |_| place.with(|p| p.account.clone()));
+    let several = Memo::new(move |_| rail_accounts.with(|l| l.len() > 1));
+    // The next account in the rail, round to the first after the last.
+    let step_account = move |by: i32| {
+        let list = shown_accounts();
+        if list.len() < 2 {
+            return;
+        }
+        let at = place.with_untracked(|p| list.iter().position(|a| *a == p.account)).unwrap_or(0) as i32;
+        let n = list.len() as i32;
+        switch_to(list[((at + by) % n + n) as usize % list.len()].clone());
+    };
     let run = move |action: Action| match action {
         Action::Next => step(1),
         Action::Previous => step(-1),
@@ -654,9 +757,24 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
             }
         }
         Action::Tour => tour.set(Some(0)),
+        Action::NextAccount => step_account(1),
     };
 
     let keys_listener = window_event_listener(ev::keydown, move |ev| {
+        // Ctrl+1 … Ctrl+9: straight to that account, even from the search box.
+        if ev.ctrl_key()
+            && !ev.alt_key()
+            && !ev.meta_key()
+            && !settings_open.get_untracked()
+            && compose.with_untracked(Option::is_none)
+            && let Some(n) = ev.key().parse::<usize>().ok().filter(|n| (1..=9).contains(n))
+        {
+            if let Some(account) = shown_accounts().get(n - 1).cloned() {
+                ev.prevent_default();
+                switch_to(account);
+            }
+            return;
+        }
         if ev.ctrl_key() || ev.alt_key() || ev.meta_key() || settings_open.get_untracked() || compose.with_untracked(Option::is_some) {
             return;
         }
@@ -750,18 +868,6 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
         None => updated.get().map(|t| format!("Updated {t}")).unwrap_or_default(),
     };
     let emptiable = move || place.with(|p| p.folder == "Trash" || p.folder == "Junk") && !all.with(Vec::is_empty);
-    let pick = move |account: String, name: String| {
-        if place.with_untracked(|p| p.account == account && p.folder == name) {
-            return;
-        }
-        selected.set(None);
-        query.set(String::new());
-        place.set(Place { account, folder: name });
-        load();
-        if let Some(el) = list_box.get_untracked() {
-            el.set_scroll_top(0);
-        }
-    };
     // The visible slice of the list, with each row's place in the whole list.
     let window = Memo::new(move |_| {
         let (top, height, n) = (scroll.get(), list_height.get(), rows.with(Vec::len) as i32);
@@ -889,17 +995,21 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                         <span class="gm-fab__label">"New message"</span>
                     </button>
                 })}
+                {move || several.get().then(|| {
+                    let list = mailboxes.get().and_then(Result::ok).unwrap_or_default();
+                    account_switcher(list, this_account, switch_to, move || run(Action::Settings), keymap)
+                })}
                 <div class="gm-sidebar__folders">
                 {move || match mailboxes.get() {
                     None => ().into_any(),
                     Some(Err(e)) => view! { <p class="gm-sidebar__foot">{e}</p> }.into_any(),
                     Some(Ok(list)) => {
-                        let several = list.len() > 1;
-                        list.into_iter()
-                            .map(|b| {
+                        let here = this_account.get();
+                        let shown = list.into_iter().find(|b| b.account == here);
+                        view! {
+                            {shown.map(|b| {
                                 let account = b.account.clone();
                                 view! {
-                                    {several.then(|| view! { <p class="gm-sidebar__account">{b.account.clone()}</p> })}
                                     {b.error.map(|e| view! { <p class="gm-sidebar__foot">{e}</p> })}
                                     {b.folders
                                         .into_iter()
@@ -920,9 +1030,9 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                                         })
                                         .collect_view()}
                                 }
-                            })
-                            .collect_view()
-                            .into_any()
+                            })}
+                        }
+                        .into_any()
                     }
                 }}
                 </div>
@@ -954,6 +1064,9 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
             <main class="gm-content">
                 <section class="gm-list-pane" aria-label="Messages">
                     <header class="gm-list-head">
+                        {move || several.get().then(|| view! {
+                            <p class="gm-list-account" data-tone=move || tone(&this_account.get())>{move || this_account.get()}</p>
+                        })}
                         {move || place.with(|p| p.folder == "Inbox").then(|| view! { <p class="gm-greeting">{greeting()}</p> })}
                         <div class="gm-list-head__row">
                             <h1 class="gm-list-title">{move || place.with(|p| p.folder.clone())}</h1>

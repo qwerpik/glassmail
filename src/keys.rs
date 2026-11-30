@@ -22,6 +22,7 @@ pub enum Action {
     CheckMail,
     Settings,
     Tour,
+    NextAccount,
 }
 
 pub const ALL: &[Action] = &[
@@ -42,6 +43,7 @@ pub const ALL: &[Action] = &[
     Action::CheckMail,
     Action::Settings,
     Action::Tour,
+    Action::NextAccount,
 ];
 
 /// Keys that keep their usual meaning and can't be given to an action.
@@ -68,6 +70,7 @@ impl Action {
             Action::CheckMail => "check_mail",
             Action::Settings => "settings",
             Action::Tour => "tour",
+            Action::NextAccount => "next_account",
         }
     }
 
@@ -90,6 +93,7 @@ impl Action {
             Action::CheckMail => "Check for mail now",
             Action::Settings => "Open Settings",
             Action::Tour => "Show the tour",
+            Action::NextAccount => "Next account (Ctrl+1 … Ctrl+9 go straight to one)",
         }
     }
 
@@ -112,6 +116,7 @@ impl Action {
             Action::CheckMail => "R",
             Action::Settings => ",",
             Action::Tour => "?",
+            Action::NextAccount => "`",
         }
     }
 }

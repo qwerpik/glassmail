@@ -90,6 +90,7 @@ The liquid-glass look is replaced (glass's own items under Design polish are dro
 ## v0.7 — Next
 
 - [x] Address suggestions while typing To, Cc or Bcc: people you've written to first, then by how often and how lately they turn up; no-reply senders and your own addresses left out; arrows pick, Enter or Tab takes one
+- [x] Fast account switch: avatars with unread counts at the top of the rail, `` ` `` for the next account, Ctrl+1 … Ctrl+9 for one; each account keeps the folder it was left in, and new mail goes out from the account shown
 - [ ] Search across all folders (`in:all`)
 - [ ] HTML replies that keep the formatting of the quote
 - [ ] Unified Inbox for all accounts
