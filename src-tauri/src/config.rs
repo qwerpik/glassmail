@@ -163,9 +163,17 @@ pub enum Language {
     Pl,
 }
 
+static WEBVIEW_POLISH: RwLock<Option<bool>> = RwLock::new(None);
+
+pub fn set_webview_language(polish: bool) {
+    if let Ok(mut language) = WEBVIEW_POLISH.write() {
+        *language = Some(polish);
+    }
+}
+
 /// Whether the interface (and what glassmail writes into mail) is in Polish.
 pub fn polish() -> bool {
-    get().is_ok_and(|c| c.look.language.polish())
+    get().map_or(Language::Auto, |c| c.look.language).polish()
 }
 
 impl Language {
@@ -174,10 +182,12 @@ impl Language {
         match self {
             Language::Pl => true,
             Language::En => false,
-            Language::Auto => ["LC_ALL", "LC_MESSAGES", "LANG"]
-                .iter()
-                .find_map(|v| std::env::var(v).ok().filter(|l| !l.is_empty()))
-                .is_some_and(|l| l.to_lowercase().starts_with("pl")),
+            Language::Auto => WEBVIEW_POLISH.read().ok().and_then(|language| *language).unwrap_or_else(|| {
+                ["LC_ALL", "LC_MESSAGES", "LANG"]
+                    .iter()
+                    .find_map(|v| std::env::var(v).ok().filter(|l| !l.is_empty()))
+                    .is_some_and(|l| l.to_ascii_lowercase().starts_with("pl"))
+            }),
         }
     }
 }

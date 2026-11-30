@@ -274,15 +274,28 @@ pub struct Draft {
     pub references: Vec<String>,
     pub attachments: Vec<String>,
     /// Its copy in Drafts.
-    pub saved: Option<String>,
+    pub saved: Option<SavedDraft>,
     pub origin: Option<Origin>,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct SavedDraft {
+    pub account: Option<String>,
+    pub id: String,
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Origin {
+    #[serde(default)]
+    pub account: Option<String>,
     pub folder: String,
     pub id: String,
     pub flag: String,
+}
+
+#[derive(Deserialize)]
+pub struct SendOutcome {
+    pub warnings: Vec<String>,
 }
 
 #[derive(Clone, PartialEq, Deserialize)]
@@ -477,6 +490,14 @@ pub async fn get_settings() -> Result<Settings, String> {
     call("get_settings", NoArgs {}).await
 }
 
+pub async fn set_webview_language(polish: bool) {
+    #[derive(Serialize)]
+    struct LanguageArgs {
+        polish: bool,
+    }
+    let _: Result<(), _> = call("set_webview_language", LanguageArgs { polish }).await;
+}
+
 /// `passwords`: by address, only the ones typed (new accounts need one).
 pub async fn save_settings(settings: Settings, passwords: HashMap<String, String>) -> Result<(), String> {
     call("save_settings", SaveArgs { settings: &settings, passwords: &passwords }).await
@@ -527,7 +548,7 @@ pub async fn resume_draft(account: String, id: String) -> Result<Draft, String> 
 }
 
 /// Keeps the draft in Drafts; returns the id of its new copy.
-pub async fn save_draft(draft: Draft) -> Result<String, String> {
+pub async fn save_draft(draft: Draft) -> Result<SavedDraft, String> {
     call("save_draft", DraftArgs { draft: &draft }).await
 }
 
@@ -535,7 +556,7 @@ pub async fn discard_draft(account: String, id: String) -> Result<(), String> {
     call("discard_draft", DraftIdArgs { account: &account, id: &id }).await
 }
 
-pub async fn send_draft(draft: Draft) -> Result<(), String> {
+pub async fn send_draft(draft: Draft) -> Result<SendOutcome, String> {
     call("send_draft", DraftArgs { draft: &draft }).await
 }
 

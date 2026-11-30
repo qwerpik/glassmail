@@ -93,10 +93,6 @@ fn query_open(open: &mut Open, folder: Option<&str>, query: &str) -> Result<Vec<
     if let Some(folder) = folder {
         must.push(filter(TermQuery::new(Term::from_field_text(f.folder, folder), IndexRecordOption::Basic)));
     }
-    if must.is_empty() && parsed.is_empty() {
-        // `in:all` alone: everything, newest first.
-        must.push((Occur::Must, Box::new(tantivy::query::AllQuery)));
-    }
     for word in &parsed.words {
         let sides: Vec<Box<dyn Query>> = [(f.from, 3.0), (f.subject, 2.0), (f.body, 1.0)]
             .into_iter()
@@ -115,24 +111,30 @@ fn query_open(open: &mut Open, folder: Option<&str>, query: &str) -> Result<Vec<
         let upper = parsed.before.map_or(Bound::Unbounded, |t| Bound::Excluded(Term::from_field_i64(f.date, t)));
         must.push(filter(RangeQuery::new(lower, upper)));
     }
+    if must.is_empty() {
+        must.push((Occur::Must, Box::new(tantivy::query::AllQuery)));
+    }
     let searcher = open.reader.searcher();
-    let hits = searcher.search(&BooleanQuery::new(must), &TopDocs::with_limit(LIMIT).order_by_score()).map_err(|e| e.to_string())?;
+    // Flags live in the Maildir, so the index must return all candidates when
+    // a flag filter could remove the highest-scoring results.
+    let limit = if parsed.unread || parsed.flagged { (searcher.num_docs() as usize).max(1) } else { LIMIT };
+    let hits = searcher.search(&BooleanQuery::new(must), &TopDocs::with_limit(limit).order_by_score()).map_err(|e| e.to_string())?;
     let mut found: Vec<(i64, i64, String, String)> = Vec::with_capacity(hits.len());
     for (score, address) in hits {
         let doc: TantivyDocument = searcher.doc(address).map_err(|e| e.to_string())?;
         let text = |field| doc.get_first(field).and_then(|v| v.as_str()).unwrap_or_default().to_string();
-        let flags = open.flags.get(&text(f.id)).map(String::as_str).unwrap_or_default();
+        let id = text(f.id);
+        let flags = open.flags.get(&id).map(String::as_str).unwrap_or_default();
         if (parsed.unread && flags.contains('S')) || (parsed.flagged && !flags.contains('F')) {
             continue;
         }
         let date = doc.get_first(f.date).and_then(|v| v.as_i64()).unwrap_or_default();
         // The folder isn't stored on its own; the id starts with it.
-        let id = text(f.id);
         let folder = id.split_once('\u{1}').map(|(folder, _)| folder.to_string()).unwrap_or_default();
         found.push(((score * 10.0).round() as i64, date, folder, text(f.key)));
     }
     found.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
-    Ok(found.into_iter().map(|(_, _, folder, key)| (folder, key)).collect())
+    Ok(found.into_iter().take(LIMIT).map(|(_, _, folder, key)| (folder, key)).collect())
 }
 
 /// Brings every Maildir's index up to date; run at start, so the first
@@ -276,19 +278,6 @@ struct Parsed {
 }
 
 impl Parsed {
-    /// Nothing to match on: no words and no filters.
-    fn is_empty(&self) -> bool {
-        self.words.is_empty()
-            && self.from.is_empty()
-            && self.to.is_empty()
-            && self.subject.is_empty()
-            && !self.attachment
-            && !self.unread
-            && !self.flagged
-            && self.after.is_none()
-            && self.before.is_none()
-    }
-
     fn read(query: &str, analyzer: &mut TextAnalyzer) -> Parsed {
         let mut out = Parsed::default();
         let mut fold = |text: &str| {
@@ -352,6 +341,29 @@ mod tests {
         assert_eq!(scope("lunch in:all", "Inbox", &folders), None);
         assert_eq!(scope("in:sent lunch", "Inbox", &folders).as_deref(), Some("Sent"));
         assert_eq!(scope("in:Nowhere", "Inbox", &folders).as_deref(), Some("Nowhere"));
+    }
+
+    #[test]
+    fn flag_filters_find_older_hits_across_folders_before_limiting() {
+        let scratch = tempfile::tempdir().unwrap();
+        let mut open = open_dir(scratch.path()).unwrap();
+        for i in 0..=LIMIT {
+            let key = i.to_string();
+            let (folder, flags, raw): (_, _, &[u8]) = if i == LIMIT {
+                ("Archive", "F", b"Subject: Old\nDate: Wed, 21 Oct 2020 10:00:00 +0000\n\nneedle")
+            } else {
+                ("Inbox", "S", b"Subject: Needle\nDate: Wed, 21 Oct 2026 10:00:00 +0000\n\nmessage")
+            };
+            let id = format!("{folder}\u{1}{key}");
+            open.writer.add_document(document(&open.fields, &id, folder, &key, raw).unwrap()).unwrap();
+            open.flags.insert(id, flags.into());
+        }
+        open.writer.commit().unwrap();
+        open.reader.reload().unwrap();
+        for query in ["in:all is:flagged", "in:all is:unread", "in:all needle is:unread"] {
+            let hits = query_open(&mut open, None, query).unwrap();
+            assert_eq!(hits, [("Archive".into(), LIMIT.to_string())], "{query}");
+        }
     }
 
     /// Indexes a small Maildir and finds by sender, body, filters and folder.

@@ -5,13 +5,22 @@
 use std::time::Duration;
 
 use leptos::{ev, html, prelude::*, task::spawn_local};
+use wasm_bindgen::{JsCast, JsValue, closure::Closure};
+use web_sys::PopStateEvent;
 
-use crate::i18n::{t, tf};
+use crate::i18n::{said, t, tf};
 use crate::api::{self, Contact, Draft, FileInfo};
 use crate::{icons, suggest};
 
 /// How long after the last keystroke the draft is saved.
 const AUTOSAVE: Duration = Duration::from_millis(1500);
+
+#[derive(Clone, Copy, PartialEq)]
+enum Exit {
+    Send,
+    Keep,
+    Discard,
+}
 
 #[component]
 pub fn Compose(
@@ -42,7 +51,7 @@ pub fn Compose(
     let edits = StoredValue::new(0u64);
     let saved_edits = StoredValue::new(0u64);
     let in_flight = StoredValue::new(false);
-    let send_after_save = StoredValue::new(false);
+    let after_save = StoredValue::new(None::<Exit>);
     let closed = StoredValue::new(false);
     let to_box = NodeRef::<html::Input>::new();
     let body_box = NodeRef::<html::Textarea>::new();
@@ -68,16 +77,32 @@ pub fn Compose(
         });
     });
 
-    let send_now = move || {
-        sending.set(true);
-        error.set(None);
-        closed.set_value(true);
+    // Wait for an in-flight save before using the draft's saved location.
+    let finish = move |exit| {
+        let changed = edits.get_value() != 0;
+        let pending = edits.get_value() > saved_edits.get_value();
         let d = draft.get_untracked();
         spawn_local(async move {
-            match api::send_draft(d).await {
-                Ok(()) => on_close.run(Some(t("Sent").into())),
+            let result = match exit {
+                Exit::Send => api::send_draft(d).await.map(|outcome| {
+                    if outcome.warnings.is_empty() {
+                        Some(t("Sent").into())
+                    } else {
+                        Some(outcome.warnings.iter().map(|message| said(message)).collect::<Vec<_>>().join("\n"))
+                    }
+                }),
+                Exit::Keep if pending => api::save_draft(d).await.map(|_| Some(t("Saved in Drafts").into())),
+                Exit::Keep => Ok(changed.then(|| t("Saved in Drafts").into())),
+                Exit::Discard => match d.saved {
+                    Some(saved) => api::discard_draft(saved.account.unwrap_or(d.account), saved.id)
+                        .await.map(|()| Some(t("Draft deleted").into())),
+                    None => Ok(None),
+                },
+            };
+            match result {
+                Ok(message) => on_close.run(message),
                 Err(e) => {
-                    error.set(Some(crate::i18n::said(&e)));
+                    error.set(Some(said(&e)));
                     sending.set(false);
                     closed.set_value(false);
                 }
@@ -95,17 +120,17 @@ pub fn Compose(
         state.set("Saving…".into());
         spawn_local(async move {
             match api::save_draft(d).await {
-                Ok(id) => {
-                    draft.update(|d| d.saved = Some(id));
+                Ok(location) => {
+                    draft.update(|d| d.saved = Some(location));
                     saved_edits.set_value(n);
                     state.set("Saved in Drafts".into());
                 }
-                Err(e) => state.set(crate::i18n::said(&e)),
+                Err(e) => state.set(said(&e)),
             }
             in_flight.set_value(false);
-            if send_after_save.get_value() {
-                send_after_save.set_value(false);
-                send_now();
+            if let Some(exit) = after_save.get_value() {
+                after_save.set_value(None);
+                finish(exit);
             }
         });
     };
@@ -122,39 +147,22 @@ pub fn Compose(
             AUTOSAVE,
         );
     };
-    let send = move || {
-        if sending.get_untracked() {
-            return;
-        }
-        if in_flight.get_value() {
-            send_after_save.set_value(true);
-            sending.set(true);
-        } else {
-            send_now();
-        }
-    };
-    // Untouched: just close. Changed since the last save: save, then close.
-    let close = move || {
-        if closed.get_value() || sending.get_untracked() {
+    let exit = move |action| {
+        if closed.get_value() {
             return;
         }
         closed.set_value(true);
-        if edits.get_value() == 0 {
-            on_close.run(None);
-            return;
+        sending.set(action == Exit::Send);
+        error.set(None);
+        if in_flight.get_value() {
+            after_save.set_value(Some(action));
+        } else {
+            finish(action);
         }
-        let pending = edits.get_value() > saved_edits.get_value();
-        let d = draft.get_untracked();
-        spawn_local(async move {
-            if pending
-                && let Err(e) = api::save_draft(d).await
-            {
-                on_close.run(Some(e));
-                return;
-            }
-            on_close.run(Some(t("Saved in Drafts").into()));
-        });
     };
+    let send = move || exit(Exit::Send);
+    let close = move || exit(Exit::Keep);
+    protect_send_history(sending);
     Effect::new(move |previous: Option<u32>| {
         let serial = back.get();
         if previous.is_some_and(|previous| previous != serial) {
@@ -162,22 +170,7 @@ pub fn Compose(
         }
         serial
     });
-    let discard = move || {
-        if sending.get_untracked() {
-            return;
-        }
-        closed.set_value(true);
-        let saved = draft.with_untracked(|d| (d.account.clone(), d.saved.clone()));
-        spawn_local(async move {
-            match saved {
-                (account, Some(id)) => match api::discard_draft(account, id).await {
-                    Ok(()) => on_close.run(Some(t("Draft deleted").into())),
-                    Err(e) => on_close.run(Some(crate::i18n::said(&e))),
-                },
-                _ => on_close.run(None),
-            }
-        });
-    };
+    let discard = move || exit(Exit::Discard);
 
     let add_files = move |more: Vec<FileInfo>| {
         if more.is_empty() {
@@ -342,7 +335,9 @@ pub fn Compose(
             })}
         }
     };
-    let several = accounts.len() > 1;
+    let from = draft.with_untracked(|d| d.account.clone());
+    let missing_from = !accounts.contains(&from);
+    let show_from = accounts.len() > 1 || (missing_from && !accounts.is_empty());
 
     view! {
         <section class="gm-compose" role="dialog" aria-label=title>
@@ -356,12 +351,13 @@ pub fn Compose(
             <div class="gm-compose__fields">
                 <label class="gm-compose__field">
                     <span>{t("From")}</span>
-                    {if several {
+                    {if show_from {
                         view! {
-                            <select on:change=move |ev| {
+                            <select disabled=move || sending.get() on:change=move |ev| {
                                 draft.update(|d| d.account = event_target_value(&ev));
                                 changed();
                             }>
+                                {missing_from.then(|| view! { <option disabled selected>{from}</option> })}
                                 {accounts
                                     .iter()
                                     .map(|a| {
@@ -447,6 +443,33 @@ pub fn Compose(
             </footer>
         </section>
     }
+}
+
+fn protect_send_history(sending: RwSignal<bool>) {
+    let Some(entry) = window().history().ok()
+        .and_then(|history| history.state().ok())
+        .and_then(|state| state.as_string())
+        .filter(|state| state == "glassmail-compose")
+    else { return };
+    // Capture before the phone's popstate handler changes the pane. Back has
+    // already popped the entry, so put it back until the send resolves.
+    let listener = StoredValue::new_local(Closure::<dyn FnMut(PopStateEvent)>::new(move |event: PopStateEvent| {
+        if sending.get_untracked()
+            && event.state().as_string().as_deref() != Some(entry.as_str())
+            && let Ok(history) = window().history()
+            && history.push_state_with_url(&JsValue::from_str(&entry), "", None).is_ok()
+        {
+            event.stop_immediate_propagation();
+        }
+    }));
+    listener.with_value(|callback| {
+        let _ = window().add_event_listener_with_callback_and_bool("popstate", callback.as_ref().unchecked_ref(), true);
+    });
+    on_cleanup(move || {
+        listener.with_value(|callback| {
+            let _ = window().remove_event_listener_with_callback_and_bool("popstate", callback.as_ref().unchecked_ref(), true);
+        });
+    });
 }
 
 pub fn size(bytes: u64) -> String {

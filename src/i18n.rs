@@ -23,6 +23,8 @@ pub fn init() {
         _ => Language::Auto,
     };
     set(resolve(choice));
+    let system_polish = resolve(Language::Auto);
+    leptos::task::spawn_local(async move { crate::api::set_webview_language(system_polish).await });
 }
 
 /// Applies the language from Settings; true when the window must be drawn
@@ -209,6 +211,9 @@ const SAID: &[(&str, &str)] = &[
 const SAID_START: &[(&str, &str)] = &[
     ("Enter the password for ", "Wpisz hasło do "),
     ("Sending failed: ", "Wysyłanie się nie udało: "),
+    ("The sending account is no longer configured: ", "Konto wysyłające nie jest już skonfigurowane: "),
+    ("Sent, but the copy couldn't be saved in Sent: ", "Wysłano, ale nie udało się zapisać kopii w Wysłanych: "),
+    ("Sent, but the old draft couldn't be removed: ", "Wysłano, ale nie udało się usunąć starego szkicu: "),
     ("Check the addresses: ", "Sprawdź adresy: "),
     ("Can't attach ", "Nie da się załączyć "),
     ("Can't use ", "Nie da się użyć "),

@@ -162,6 +162,11 @@ async fn get_settings() -> Result<config::Config, String> {
     blocking(config::get).await
 }
 
+#[tauri::command]
+fn set_webview_language(polish: bool) {
+    config::set_webview_language(polish);
+}
+
 /// Saves the settings window. New passwords go to the keyring, the rest to
 /// config.toml. A new account needs a password (unless the keyring has one)
 /// and gets its own mail folder.
@@ -425,7 +430,7 @@ async fn resume_draft(account: String, id: String) -> Result<send::Draft, String
 }
 
 #[tauri::command]
-async fn save_draft(draft: send::Draft) -> Result<String, String> {
+async fn save_draft(draft: send::Draft) -> Result<send::SavedDraft, String> {
     blocking(move || send::save(&draft)).await
 }
 
@@ -435,7 +440,7 @@ async fn discard_draft(account: String, id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn send_draft(draft: send::Draft) -> Result<(), String> {
+async fn send_draft(draft: send::Draft) -> Result<send::SendOutcome, String> {
     blocking(move || send::send(&draft)).await
 }
 
@@ -609,6 +614,7 @@ pub fn run() {
             test_account,
             finish_setup,
             get_settings,
+            set_webview_language,
             save_settings,
             trust_sender,
             move_messages,
