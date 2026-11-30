@@ -3,6 +3,8 @@
 
 use leptos::prelude::*;
 
+use crate::i18n::{t, tf};
+
 /// A piece of tour text: words, or a key shown as `<kbd>`.
 enum Bit {
     T(&'static str),
@@ -99,30 +101,30 @@ pub fn view(at: usize, tour: RwSignal<Option<usize>>, viewport: RwSignal<u32>) -
         .body
         .iter()
         .map(|b| match b {
-            T(text) => view! { <span>{*text}</span> }.into_any(),
+            T(text) => view! { <span>{t(text)}</span> }.into_any(),
             K(key) => view! { <kbd>{*key}</kbd> }.into_any(),
         })
         .collect_view();
 
     view! {
-        <div class="gm-tour" role="dialog" aria-label="Tour" aria-modal="true">
+        <div class="gm-tour" role="dialog" aria-label=t("Tour") aria-modal="true">
             {match spot {
                 Some(style) => view! { <div class="gm-tour__spot" style=style></div> }.into_any(),
                 None => view! { <div class="gm-tour__shade"></div> }.into_any(),
             }}
             <section class="gm-tour__card" style=card>
-                <h3>{stop.title}</h3>
+                <h3>{t(stop.title)}</h3>
                 <p>{body}</p>
                 <div class="gm-tour__nav">
-                    <span class="gm-tour__count">{format!("{} of {}", at + 1, STOPS.len())}</span>
+                    <span class="gm-tour__count">{tf("{} of {}", &[&(at + 1), &STOPS.len()])}</span>
                     <span>
-                        {(!last).then(|| view! { <button class="gm-btn" on:click=move |_| tour.set(None)>"Skip"</button> })}
-                        {(at > 0).then(|| view! { <button class="gm-btn" on:click=move |_| tour.set(Some(at - 1))>"Back"</button> })}
+                        {(!last).then(|| view! { <button class="gm-btn" on:click=move |_| tour.set(None)>{t("Skip")}</button> })}
+                        {(at > 0).then(|| view! { <button class="gm-btn" on:click=move |_| tour.set(Some(at - 1))>{t("Back")}</button> })}
                         <button
                             class="gm-btn gm-btn--primary"
                             on:click=move |_| tour.set(if last { None } else { Some(at + 1) })
                         >
-                            {if last { "Done" } else { "Next" }}
+                            {if last { t("Done") } else { t("Next") }}
                         </button>
                     </span>
                 </div>

@@ -6,7 +6,8 @@ use std::collections::HashMap;
 use leptos::{ev, prelude::*, task::spawn_local};
 use wasm_bindgen::JsCast;
 
-use crate::api::{self, Account, MarkRead, PicturePolicy, Protocol, Security, Settings, Smtp, Theme};
+use crate::api::{self, Account, Language, MarkRead, PicturePolicy, Protocol, Security, Settings, Smtp, Theme};
+use crate::i18n::{t, tf};
 use crate::keys::{self, Action};
 use crate::onboarding::{default_port, guess_host};
 
@@ -58,15 +59,21 @@ pub fn SettingsSheet(
         saving.set(true);
         error.set(None);
         let settings = draft.get_untracked();
+        let language = settings.look.language;
         let typed = passwords.get_untracked();
         spawn_local(async move {
             match api::save_settings(settings, typed).await {
                 Ok(()) => {
+                    // A new language draws the window again, in it.
+                    if crate::i18n::apply(language) {
+                        let _ = window().location().reload();
+                        return;
+                    }
                     // The backend fills in new accounts' mail folders.
                     saved.set(api::get_settings().await.ok());
                     open.set(false);
                 }
-                Err(e) => error.set(Some(e)),
+                Err(e) => error.set(Some(crate::i18n::said(&e))),
             }
             saving.set(false);
         });
@@ -115,12 +122,12 @@ pub fn SettingsSheet(
         if count == 0 {
             let path = draft.with(|d| d.maildir.clone()).unwrap_or_default();
             return view! {
-                <p>"glassmail reads this Maildir and doesn’t fetch mail itself:"</p>
+                <p>{t("glassmail reads this Maildir and doesn’t fetch mail itself:")}</p>
                 <label class="gm-field">
-                    <span>"Maildir folder"</span>
+                    <span>{t("Maildir folder")}</span>
                     <input prop:value=path on:input=move |ev| draft.update(|d| d.maildir = Some(event_target_value(&ev))) />
                 </label>
-                <button class="gm-link" on:click=add>"Add an account to fetch and send mail"</button>
+                <button class="gm-link" on:click=add>{t("Add an account to fetch and send mail")}</button>
             }
             .into_any();
         }
@@ -143,7 +150,7 @@ pub fn SettingsSheet(
         let check = move |_| {
             let Some(account) = draft.with_untracked(|d| d.accounts.get(at()).cloned()) else { return };
             let typed = passwords.with_untracked(|p| p.get(&account.address).cloned()).filter(|p| !p.is_empty());
-            probe.set(Some(Ok("Connecting…".into())));
+            probe.set(Some(Ok(t("Connecting…").into())));
             spawn_local(async move { probe.set(Some(api::test_account(account, typed, None).await)) });
         };
         let remove = move |_| {
@@ -157,13 +164,13 @@ pub fn SettingsSheet(
             probe.set(None);
         };
         view! {
-            <div class="gm-accounts" role="tablist" aria-label="Accounts">
+            <div class="gm-accounts" role="tablist" aria-label=t("Accounts")>
                 {move || draft
                     .with(|d| d.accounts.iter().map(|a| a.address.clone()).collect::<Vec<_>>())
                     .into_iter()
                     .enumerate()
                     .map(|(i, address)| {
-                        let label = if address.is_empty() { "New account".to_string() } else { address };
+                        let label = if address.is_empty() { t("New account").to_string() } else { address };
                         view! {
                             <button role="tab" aria-selected=move || (at() == i).to_string() on:click=move |_| { which.set(i); probe.set(None) }>
                                 {label}
@@ -171,13 +178,13 @@ pub fn SettingsSheet(
                         }
                     })
                     .collect_view()}
-                <button class="gm-accounts__add" aria-label="Add an account" data-tip="Add an account" on:click=add>
+                <button class="gm-accounts__add" aria-label=t("Add an account") data-tip=t("Add an account") on:click=add>
                     <span class="gm-ico" inner_html=crate::icons::svg("add")></span>
                 </button>
             </div>
             <div class="gm-fields gm-fields--wide">
                 <label class="gm-field">
-                    <span>"Email address"</span>
+                    <span>{t("Email address")}</span>
                     <input
                         type="email"
                         prop:value=address
@@ -196,15 +203,15 @@ pub fn SettingsSheet(
                     />
                 </label>
                 <label class="gm-field">
-                    <span>"Your name"</span>
+                    <span>{t("Your name")}</span>
                     <input prop:value=field(|a| a.name.clone()) on:input=set(|a, v| a.name = v) />
                 </label>
             </div>
             <label class="gm-field">
-                <span>"Password"</span>
+                <span>{t("Password")}</span>
                 <input
                     type="password"
-                    placeholder=move || if draft.with(|d| d.accounts.get(at()).is_some_and(|a| a.store.is_empty())) { "Needed for a new account" } else { "Unchanged" }
+                    placeholder=move || if draft.with(|d| d.accounts.get(at()).is_some_and(|a| a.store.is_empty())) { t("Needed for a new account") } else { t("Unchanged") }
                     prop:value=move || passwords.with(|p| p.get(&address()).cloned().unwrap_or_default())
                     on:input=move |ev| {
                         let value = event_target_value(&ev);
@@ -216,11 +223,11 @@ pub fn SettingsSheet(
             </label>
             <div class="gm-fields gm-fields--3">
                 <label class="gm-field">
-                    <span>"Incoming server"</span>
+                    <span>{t("Incoming server")}</span>
                     <input prop:value=field(|a| a.host.clone()) on:input=set(|a, v| a.host = v.trim().to_string()) />
                 </label>
                 <label class="gm-field">
-                    <span>"Protocol"</span>
+                    <span>{t("Protocol")}</span>
                     <select on:change=set(|a, v| {
                         a.protocol = if v == "imap" { Protocol::Imap } else { Protocol::Pop3 };
                         a.port = default_port(a.protocol, a.security);
@@ -230,17 +237,17 @@ pub fn SettingsSheet(
                     </select>
                 </label>
                 <label class="gm-field">
-                    <span>"Port"</span>
+                    <span>{t("Port")}</span>
                     <input inputmode="numeric" prop:value=field(|a| a.port.to_string()) on:input=set(|a, v| a.port = v.trim().parse().unwrap_or(a.port)) />
                 </label>
             </div>
             <div class="gm-fields gm-fields--3">
                 <label class="gm-field">
-                    <span>"Sending server"</span>
-                    <input placeholder="Like the incoming one" prop:value=field(|a| a.smtp.host.clone()) on:input=set(|a, v| a.smtp.host = v.trim().to_string()) />
+                    <span>{t("Sending server")}</span>
+                    <input placeholder=t("Like the incoming one") prop:value=field(|a| a.smtp.host.clone()) on:input=set(|a, v| a.smtp.host = v.trim().to_string()) />
                 </label>
                 <label class="gm-field">
-                    <span>"Security"</span>
+                    <span>{t("Security")}</span>
                     <select on:change=set(|a, v| {
                         a.smtp.security = if v == "starttls" { Security::Starttls } else { Security::Tls };
                         a.smtp.port = if a.smtp.security == Security::Tls { 465 } else { 587 };
@@ -250,22 +257,22 @@ pub fn SettingsSheet(
                     </select>
                 </label>
                 <label class="gm-field">
-                    <span>"Port"</span>
+                    <span>{t("Port")}</span>
                     <input inputmode="numeric" prop:value=field(|a| a.smtp.port.to_string()) on:input=set(|a, v| a.smtp.port = v.trim().parse().unwrap_or(a.smtp.port)) />
                 </label>
             </div>
             <div class="gm-fields gm-fields--wide">
                 <label class="gm-field">
-                    <span>"User name"</span>
+                    <span>{t("User name")}</span>
                     <input prop:value=field(|a| a.username.clone()) on:input=set(|a, v| a.username = v.trim().to_string()) />
                 </label>
                 <label class="gm-field">
-                    <span>"Check for mail"</span>
+                    <span>{t("Check for mail")}</span>
                     <select on:change=set(|a, v| a.check_minutes = v.parse().unwrap_or(5))>
                         {[1u32, 5, 15, 30, 60]
                             .into_iter()
                             .map(|m| {
-                                let label = if m == 1 { "Every minute".to_string() } else { format!("Every {m} minutes") };
+                                let label = if m == 1 { t("Every minute").to_string() } else { tf("Every {} minutes", &[&m]) };
                                 view! { <option value=m.to_string() selected=move || draft.with(|d| d.accounts.get(at()).is_some_and(|a| a.check_minutes == m))>{label}</option> }
                             })
                             .collect_view()}
@@ -274,9 +281,9 @@ pub fn SettingsSheet(
             </div>
             {move || pop().then(|| view! {
                 <label class="gm-field">
-                    <span>"Keep mail on the server"</span>
+                    <span>{t("Keep mail on the server")}</span>
                     <select on:change=set(|a, v| a.keep_days = v.parse().unwrap_or(14))>
-                        {[(1u32, "1 day after fetching"), (7, "7 days after fetching"), (14, "14 days after fetching"), (30, "30 days after fetching"), (0, "Forever")]
+                        {[(1u32, t("1 day after fetching")), (7, t("7 days after fetching")), (14, t("14 days after fetching")), (30, t("30 days after fetching")), (0, t("Forever"))]
                             .into_iter()
                             .map(|(days, label)| view! {
                                 <option value=days.to_string() selected=move || draft.with(|d| d.accounts.get(at()).is_some_and(|a| a.keep_days == days))>{label}</option>
@@ -286,17 +293,17 @@ pub fn SettingsSheet(
                 </label>
             })}
             {move || (!pop()).then(|| view! {
-                <p class="gm-note">"IMAP copies Inbox, Sent, Drafts and Junk here and leaves everything on the server. Gmail works with an app password."</p>
+                <p class="gm-note">{t("IMAP copies Inbox, Sent, Drafts and Junk here and leaves everything on the server. Gmail works with an app password.")}</p>
             })}
             {move || probe.get().map(|r| match r {
                 Ok(m) => view! { <p class="gm-probe is-ok" role="status">{m}</p> }.into_any(),
-                Err(e) => view! { <p class="gm-probe is-error" role="status">{e}</p> }.into_any(),
+                Err(e) => view! { <p class="gm-probe is-error" role="status">{crate::i18n::said(&e)}</p> }.into_any(),
             })}
             <div class="gm-row-actions">
-                <button class="gm-link" on:click=check>"Check connection"</button>
-                <button class="gm-link" on:click=remove>"Remove this account"</button>
+                <button class="gm-link" on:click=check>{t("Check connection")}</button>
+                <button class="gm-link" on:click=remove>{t("Remove this account")}</button>
             </div>
-            <p class="gm-note">"Removing an account stops fetching and sending for it. Its mail stays on this computer."</p>
+            <p class="gm-note">{t("Removing an account stops fetching and sending for it. Its mail stays on this computer.")}</p>
         }
         .into_any()
     };
@@ -315,10 +322,26 @@ pub fn SettingsSheet(
             }
         };
         view! {
-            <div class="gm-looks" role="radiogroup" aria-label="Look">
-                {choice(Theme::Desktop, "Like my desktop")}
-                {choice(Theme::Light, "Light")}
-                {choice(Theme::Dark, "Dark")}
+            <div class="gm-looks" role="radiogroup" aria-label=t("Look")>
+                {choice(Theme::Desktop, t("Like my desktop"))}
+                {choice(Theme::Light, t("Light"))}
+                {choice(Theme::Dark, t("Dark"))}
+            </div>
+            <p>{t("Language")}</p>
+            <div class="gm-looks" role="radiogroup" aria-label=t("Language")>
+                {[(Language::Auto, t("Like my system")), (Language::En, "English"), (Language::Pl, "Polski")]
+                    .into_iter()
+                    .map(|(value, title)| view! {
+                        <button
+                            class="gm-choice"
+                            role="radio"
+                            aria-checked=move || (draft.with(|d| d.look.language) == value).to_string()
+                            on:click=move |_| draft.update(|d| d.look.language = value)
+                        >
+                            <span class="gm-choice__title">{title}</span>
+                        </button>
+                    })
+                    .collect_view()}
             </div>
             <label class="gm-check">
                 <input
@@ -327,8 +350,8 @@ pub fn SettingsSheet(
                     on:change=move |_| draft.update(|d| d.look.dark_mail = !d.look.dark_mail)
                 />
                 <span>
-                    "Show HTML mail in dark colours in the dark look"
-                    <small>"The sun button in a message switches back to its own colours"</small>
+                    {t("Show HTML mail in dark colours in the dark look")}
+                    <small>{t("The sun button in a message switches back to its own colours")}</small>
                 </span>
             </label>
         }
@@ -356,15 +379,15 @@ pub fn SettingsSheet(
                     on:change=move |_| draft.update(|d| d.reading.conversations = !d.reading.conversations)
                 />
                 <span>
-                    "Group messages into conversations"
-                    <small>"Replies sit under one row, and the reading pane shows the whole exchange, your own replies included"</small>
+                    {t("Group messages into conversations")}
+                    <small>{t("Replies sit under one row, and the reading pane shows the whole exchange, your own replies included")}</small>
                 </span>
             </label>
-            <p>"Mark a message as read"</p>
-            <div class="gm-stack" role="radiogroup" aria-label="Mark as read">
-                {choice(MarkRead::Open, "When I open it", "Right away")}
-                {choice(MarkRead::Delay, "After a few seconds", "Only if it stays open for 3 seconds, so skimming past doesn’t count")}
-                {choice(MarkRead::Never, "Only when I say so", "With the unread key or button")}
+            <p>{t("Mark a message as read")}</p>
+            <div class="gm-stack" role="radiogroup" aria-label=t("Mark as read")>
+                {choice(MarkRead::Open, t("When I open it"), t("Right away"))}
+                {choice(MarkRead::Delay, t("After a few seconds"), t("Only if it stays open for 3 seconds, so skimming past doesn’t count"))}
+                {choice(MarkRead::Never, t("Only when I say so"), t("With the unread key or button"))}
             </div>
         }
     };
@@ -372,16 +395,16 @@ pub fn SettingsSheet(
     let writing = move || {
         view! {
             <label class="gm-field">
-                <span>"Signature"</span>
+                <span>{t("Signature")}</span>
                 <textarea
                     class="gm-signature"
                     rows="5"
-                    placeholder="Added under new messages and replies"
+                    placeholder=t("Added under new messages and replies")
                     prop:value=move || draft.with(|d| d.writing.signature.clone())
                     on:input=move |ev| draft.update(|d| d.writing.signature = event_target_value(&ev))
                 ></textarea>
             </label>
-            <p class="gm-note">"It goes under the usual “-- ” line, so mail apps can tell it from the message. Ctrl+Enter sends a message; Esc keeps it in Drafts."</p>
+            <p class="gm-note">{t("It goes under the usual “-- ” line, so mail apps can tell it from the message. Ctrl+Enter sends a message; Esc keeps it in Drafts.")}</p>
         }
     };
 
@@ -400,17 +423,17 @@ pub fn SettingsSheet(
             }
         };
         view! {
-            <p>"Pictures from the internet tell the sender when you open their mail"</p>
-            <div class="gm-stack" role="radiogroup" aria-label="Pictures">
-                {choice(PicturePolicy::Ask, "Ask", "Blocked, with a bar to load them once or always for that sender")}
-                {choice(PicturePolicy::Always, "Always load", "Every sender can see when you open their mail")}
-                {choice(PicturePolicy::Never, "Never load", "No bar, no pictures from the internet")}
+            <p>{t("Pictures from the internet tell the sender when you open their mail")}</p>
+            <div class="gm-stack" role="radiogroup" aria-label=t("Pictures")>
+                {choice(PicturePolicy::Ask, t("Ask"), t("Blocked, with a bar to load them once or always for that sender"))}
+                {choice(PicturePolicy::Always, t("Always load"), t("Every sender can see when you open their mail"))}
+                {choice(PicturePolicy::Never, t("Never load"), t("No bar, no pictures from the internet"))}
             </div>
-            <p>"Trusted senders"</p>
+            <p>{t("Trusted senders")}</p>
             {move || {
                 let trusted = draft.with(|d| d.pictures.trusted.clone());
                 if trusted.is_empty() {
-                    view! { <p class="gm-note">"None yet. “Always for …” in a message adds its sender here."</p> }.into_any()
+                    view! { <p class="gm-note">{t("None yet. “Always for …” in a message adds its sender here.")}</p> }.into_any()
                 } else {
                     view! {
                         <ul class="gm-list-plain">
@@ -421,7 +444,7 @@ pub fn SettingsSheet(
                                     view! {
                                         <li>
                                             <span>{address}</span>
-                                            <button class="gm-btn" on:click=move |_| draft.update(|d| d.pictures.trusted.retain(|a| *a != gone))>"Remove"</button>
+                                            <button class="gm-btn" on:click=move |_| draft.update(|d| d.pictures.trusted.retain(|a| *a != gone))>{t("Remove")}</button>
                                         </li>
                                     }
                                 })
@@ -438,7 +461,7 @@ pub fn SettingsSheet(
         let map = Memo::new(move |_| draft.with(|d| keys::keymap(&d.keys)));
         let clashes = Memo::new(move |_| map.with(|m| keys::clashes(m)));
         view! {
-            <p>"Click a key, then press the one you want. Arrow keys and Delete always work too."</p>
+            <p>{t("Click a key, then press the one you want. Arrow keys and Delete always work too.")}</p>
             <ul class="gm-list-plain gm-keys">
                 {keys::ALL
                     .iter()
@@ -449,14 +472,14 @@ pub fn SettingsSheet(
                             <li>
                                 <span>
                                     {action.label()}
-                                    {move || clashes.with(|c| c.contains(&action)).then(|| view! { <small class="gm-clash">"Same key as another action; that one wins"</small> })}
+                                    {move || clashes.with(|c| c.contains(&action)).then(|| view! { <small class="gm-clash">{t("Same key as another action; that one wins")}</small> })}
                                 </span>
                                 <button
                                     class="gm-keycap"
                                     class=("is-capturing", move || capturing.get() == Some(action))
                                     on:click=move |_| capturing.set(Some(action))
                                 >
-                                    {move || if capturing.get() == Some(action) { "Press a key".to_string() } else { key() }}
+                                    {move || if capturing.get() == Some(action) { t("Press a key").to_string() } else { key() }}
                                 </button>
                             </li>
                         }
@@ -464,8 +487,8 @@ pub fn SettingsSheet(
                     .collect_view()}
             </ul>
             <div class="gm-row-actions">
-                <button class="gm-link" on:click=move |_| draft.update(|d| d.keys.clear())>"Reset to defaults"</button>
-                <button class="gm-link" on:click=move |_| { cancel(); tour.set(Some(0)) }>"Show the tour"</button>
+                <button class="gm-link" on:click=move |_| draft.update(|d| d.keys.clear())>{t("Reset to defaults")}</button>
+                <button class="gm-link" on:click=move |_| { cancel(); tour.set(Some(0)) }>{t("Show the tour")}</button>
             </div>
         }
     };
@@ -480,8 +503,8 @@ pub fn SettingsSheet(
 
     view! {
         <div class="gm-sheet-backdrop" on:click=move |_| cancel()></div>
-        <section class="gm-sheet gm-card" node_ref=sheet tabindex="-1" role="dialog" aria-modal="true" aria-label="Settings">
-            <h2>"Settings"</h2>
+        <section class="gm-sheet gm-card" node_ref=sheet tabindex="-1" role="dialog" aria-modal="true" aria-label=t("Settings")>
+            <h2>{t("Settings")}</h2>
             <nav class="gm-tabs" role="tablist">
                 {TABS
                     .iter()
@@ -489,7 +512,7 @@ pub fn SettingsSheet(
                         let t = *t;
                         view! {
                             <button role="tab" aria-selected=move || (tab.get() == t).to_string() on:click=move |_| tab.set(t)>
-                                {*label}
+                                {crate::i18n::t(label)}
                             </button>
                         }
                     })
@@ -507,8 +530,8 @@ pub fn SettingsSheet(
             </div>
             {move || error.get().map(|e| view! { <p class="gm-probe is-error" role="alert">{e}</p> })}
             <div class="gm-card__actions">
-                <button class="gm-btn" on:click=move |_| cancel()>"Cancel"</button>
-                <button class="gm-btn gm-btn--primary" disabled=move || saving.get() on:click=move |_| save()>"Save"</button>
+                <button class="gm-btn" on:click=move |_| cancel()>{t("Cancel")}</button>
+                <button class="gm-btn gm-btn--primary" disabled=move || saving.get() on:click=move |_| save()>{t("Save")}</button>
             </div>
         </section>
     }

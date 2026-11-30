@@ -5,6 +5,7 @@ use std::collections::HashSet;
 
 use leptos::{ev, prelude::*, task::spawn_local};
 
+use crate::i18n::{t, tf};
 use crate::api::{self, Account, Detected, Protocol, Security, SetupRequest, Smtp, Theme};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -66,7 +67,7 @@ pub fn Onboarding(
                     evolution.set(source);
                     probe.set(Probe::Ok(message));
                 }
-                Err(e) => probe.set(Probe::Failed(e)),
+                Err(e) => probe.set(Probe::Failed(crate::i18n::said(&e))),
             }
         });
     };
@@ -141,7 +142,7 @@ pub fn Onboarding(
     let probe_line = move || {
         let (class, text) = match probe.get() {
             Probe::Idle => return None,
-            Probe::Testing => ("gm-probe", "Connecting…".to_string()),
+            Probe::Testing => ("gm-probe", t("Connecting…").to_string()),
             Probe::Ok(m) => ("gm-probe is-ok", m),
             Probe::Failed(e) => ("gm-probe is-error", e),
         };
@@ -153,13 +154,13 @@ pub fn Onboarding(
             <span class="gm-logo" aria-hidden="true" inner_html=crate::icons::svg("inbox")></span>
             <h1 class="gm-wordmark">"glassmail"</h1>
             <div class="gm-chips" aria-hidden="true">
-                <span class="gm-chip" data-hue="0"><span class="gm-ico" inner_html=crate::icons::svg("inbox")></span>"POP3 and IMAP"</span>
-                <span class="gm-chip" data-hue="5"><span class="gm-ico" inner_html=crate::icons::svg("palette")></span>"Your theme’s colours"</span>
-                <span class="gm-chip" data-hue="1"><span class="gm-ico" inner_html=crate::icons::svg("bolt")></span>"Search everything"</span>
+                <span class="gm-chip" data-hue="0"><span class="gm-ico" inner_html=crate::icons::svg("inbox")></span>{t("POP3 and IMAP")}</span>
+                <span class="gm-chip" data-hue="5"><span class="gm-ico" inner_html=crate::icons::svg("palette")></span>{t("Your theme’s colours")}</span>
+                <span class="gm-chip" data-hue="1"><span class="gm-ico" inner_html=crate::icons::svg("bolt")></span>{t("Search everything")}</span>
             </div>
-            <p>"Three short steps: your account, your old mail, and the look."</p>
+            <p>{t("Three short steps: your account, your old mail, and the look.")}</p>
             <div class="gm-card__actions">
-                <button class="gm-btn gm-btn--primary" on:click=move |_| step.set(Step::Account)>"Get started"</button>
+                <button class="gm-btn gm-btn--primary" on:click=move |_| step.set(Step::Account)>{t("Get started")}</button>
             </div>
         }
     };
@@ -169,11 +170,11 @@ pub fn Onboarding(
         move || {
             let found = found.clone();
             view! {
-                <p class="gm-step">"Step 1 of " {steps_total}</p>
-                <h2>"Your mail account"</h2>
+                <p class="gm-step">{move || tf("Step {} of {}", &[&1, &steps_total()])}</p>
+                <h2>{t("Your mail account")}</h2>
                 {match found {
                     Some(f) => {
-                        let text = format!("Set up in {}: {}, POP over {}, password from your keyring", f.app, f.account.host, if f.account.security == Security::Tls { "TLS" } else { "STARTTLS" });
+                        let text = tf("Set up in {}: {}, POP over {}, password from your keyring", &[&f.app, &f.account.host, &if f.account.security == Security::Tls { "TLS" } else { "STARTTLS" }]);
                         let address = f.account.address.clone();
                         let pick = move |_| test(f.account.clone(), None, Some(f.source.clone()));
                         view! {
@@ -184,19 +185,19 @@ pub fn Onboarding(
                         }
                         .into_any()
                     }
-                    None => view! { <p>"No account was found in other mail apps. Add yours below."</p> }.into_any(),
+                    None => view! { <p>{t("No account was found in other mail apps. Add yours below.")}</p> }.into_any(),
                 }}
                 {probe_line}
-                <button class="gm-link" on:click=move |_| { probe.set(Probe::Idle); step.set(Step::Manual) }>"Use a different account"</button>
-                <button class="gm-link" on:click=move |_| { account.set(None); step.set(Step::Folder) }>"Only read an existing mail folder"</button>
+                <button class="gm-link" on:click=move |_| { probe.set(Probe::Idle); step.set(Step::Manual) }>{t("Use a different account")}</button>
+                <button class="gm-link" on:click=move |_| { account.set(None); step.set(Step::Folder) }>{t("Only read an existing mail folder")}</button>
                 <div class="gm-card__actions">
-                    <button class="gm-btn" on:click=move |_| step.set(Step::Welcome)>"Back"</button>
+                    <button class="gm-btn" on:click=move |_| step.set(Step::Welcome)>{t("Back")}</button>
                     <button
                         class="gm-btn gm-btn--primary"
                         disabled=move || !matches!(probe.get(), Probe::Ok(_))
                         on:click=move |_| step.set(Step::Import)
                     >
-                        "Continue"
+                        {t("Continue")}
                     </button>
                 </div>
             }
@@ -213,24 +214,24 @@ pub fn Onboarding(
         };
         let gmail = move || address.with(|a| a.to_lowercase().ends_with("@gmail.com") || a.to_lowercase().ends_with("@googlemail.com"));
         view! {
-            <p class="gm-step">"Step 1 of 3"</p>
-            <h2>"Add an account"</h2>
+            <p class="gm-step">{tf("Step {} of {}", &[&1, &3])}</p>
+            <h2>{t("Add an account")}</h2>
             <label class="gm-field">
-                <span>"Email address"</span>
+                <span>{t("Email address")}</span>
                 <input type="email" autocomplete="email" prop:value=move || address.get() on:input=on_address />
             </label>
             <label class="gm-field">
-                <span>"Password"</span>
+                <span>{t("Password")}</span>
                 <input type="password" prop:value=move || password.get() on:input=move |ev| password.set(event_target_value(&ev)) />
             </label>
             {move || gmail().then(|| view! {
                 <p class="gm-note">
-                    "Gmail: pick IMAP below and use an app password (Google Account, Security, App passwords). "
-                    "Or forward your Gmail to another address and add that one here"
+                    {t("Gmail: pick IMAP below and use an app password (Google Account, Security, App passwords). ")}
+                    {t("Or forward your Gmail to another address and add that one here")}
                 </p>
             })}
             <label class="gm-field">
-                <span>"Protocol"</span>
+                <span>{t("Protocol")}</span>
                 <select on:change=move |ev| {
                     let p = if event_target_value(&ev) == "imap" { Protocol::Imap } else { Protocol::Pop3 };
                     protocol.set(p);
@@ -240,27 +241,27 @@ pub fn Onboarding(
                     }
                     probe.set(Probe::Idle);
                 }>
-                    <option value="pop3" selected=move || protocol.get() == Protocol::Pop3>"POP3: download, then remove from the server after 14 days"</option>
-                    <option value="imap" selected=move || protocol.get() == Protocol::Imap>"IMAP: download a copy, keep everything on the server"</option>
+                    <option value="pop3" selected=move || protocol.get() == Protocol::Pop3>{t("POP3: download, then remove from the server after 14 days")}</option>
+                    <option value="imap" selected=move || protocol.get() == Protocol::Imap>{t("IMAP: download a copy, keep everything on the server")}</option>
                 </select>
             </label>
             <div class="gm-fields">
                 <label class="gm-field">
-                    <span>"Incoming server"</span>
+                    <span>{t("Incoming server")}</span>
                     <input prop:value=move || host.get() on:input=move |ev| { host_edited.set(true); host.set(event_target_value(&ev)) } />
                 </label>
                 <label class="gm-field">
-                    <span>"Port"</span>
+                    <span>{t("Port")}</span>
                     <input inputmode="numeric" prop:value=move || port.get() on:input=move |ev| port.set(event_target_value(&ev)) />
                 </label>
             </div>
             <div class="gm-fields">
                 <label class="gm-field">
-                    <span>"User name"</span>
+                    <span>{t("User name")}</span>
                     <input placeholder=move || address.get() prop:value=move || username.get() on:input=move |ev| username.set(event_target_value(&ev)) />
                 </label>
                 <label class="gm-field">
-                    <span>"Security"</span>
+                    <span>{t("Security")}</span>
                     <select on:change=move |ev| {
                         let s = if event_target_value(&ev) == "starttls" { Security::Starttls } else { Security::Tls };
                         security.set(s);
@@ -273,20 +274,20 @@ pub fn Onboarding(
             </div>
             {probe_line}
             <div class="gm-card__actions">
-                <button class="gm-btn" on:click=move |_| { probe.set(Probe::Idle); step.set(Step::Account) }>"Back"</button>
+                <button class="gm-btn" on:click=move |_| { probe.set(Probe::Idle); step.set(Step::Account) }>{t("Back")}</button>
                 <button
                     class="gm-btn"
                     disabled=move || address.with(|a| !a.contains('@')) || password.with(String::is_empty) || probe.get() == Probe::Testing
                     on:click=move |_| test(manual_account(), Some(password.get_untracked()), None)
                 >
-                    "Check connection"
+                    {t("Check connection")}
                 </button>
                 <button
                     class="gm-btn gm-btn--primary"
                     disabled=move || !matches!(probe.get(), Probe::Ok(_))
                     on:click=move |_| step.set(Step::Import)
                 >
-                    "Continue"
+                    {t("Continue")}
                 </button>
             </div>
         }
@@ -294,21 +295,21 @@ pub fn Onboarding(
 
     let folder = move || {
         view! {
-            <p class="gm-step">"Step 1 of 2"</p>
-            <h2>"Read a mail folder"</h2>
-            <p>"glassmail reads a Maildir folder another app fills, without fetching mail itself. Messages you open are marked read there too."</p>
+            <p class="gm-step">{tf("Step {} of {}", &[&1, &2])}</p>
+            <h2>{t("Read a mail folder")}</h2>
+            <p>{t("glassmail reads a Maildir folder another app fills, without fetching mail itself. Messages you open are marked read there too.")}</p>
             <label class="gm-field">
-                <span>"Maildir folder"</span>
+                <span>{t("Maildir folder")}</span>
                 <input placeholder="~/Mail/Inbox" prop:value=move || folder_path.get() on:input=move |ev| folder_path.set(event_target_value(&ev)) />
             </label>
             <div class="gm-card__actions">
-                <button class="gm-btn" on:click=move |_| step.set(Step::Account)>"Back"</button>
+                <button class="gm-btn" on:click=move |_| step.set(Step::Account)>{t("Back")}</button>
                 <button
                     class="gm-btn gm-btn--primary"
                     disabled=move || folder_path.with(|p| p.trim().is_empty())
                     on:click=move |_| step.set(Step::Look)
                 >
-                    "Continue"
+                    {t("Continue")}
                 </button>
             </div>
         }
@@ -320,11 +321,11 @@ pub fn Onboarding(
             let address = account.get().map(|a| a.address).unwrap_or_default();
             let from_evolution = evolution.get().is_some();
             view! {
-                <p class="gm-step">"Step 2 of 3"</p>
-                <h2>"Bring your mail"</h2>
-                <p>"Copy what other apps already downloaded. A message that’s there twice is copied once."</p>
+                <p class="gm-step">{tf("Step {} of {}", &[&2, &3])}</p>
+                <h2>{t("Bring your mail")}</h2>
+                <p>{t("Copy what other apps already downloaded. A message that’s there twice is copied once.")}</p>
                 {if stores.is_empty() {
-                    view! { <p class="gm-note">"No mail from other apps was found. New mail starts arriving after setup."</p> }.into_any()
+                    view! { <p class="gm-note">{t("No mail from other apps was found. New mail starts arriving after setup.")}</p> }.into_any()
                 } else {
                     stores
                         .iter()
@@ -335,7 +336,7 @@ pub fn Onboarding(
                             view! {
                                 <label class="gm-check">
                                     <input type="checkbox" prop:checked=checked on:change=toggle />
-                                    <span>{s.label.clone()}<small>{format!("{} messages", s.messages)}</small></span>
+                                    <span>{s.label.clone()}<small>{count(s.messages, "message")}</small></span>
                                 </label>
                             }
                         })
@@ -346,14 +347,14 @@ pub fn Onboarding(
                     <label class="gm-check">
                         <input type="checkbox" prop:checked=move || stop_evolution.get() on:change=move |_| stop_evolution.update(|s| *s = !*s) />
                         <span>
-                            {format!("Stop Evolution from checking {address}")}
-                            <small>"Otherwise both apps download the same mail. You can turn it back on in Evolution."</small>
+                            {tf("Stop Evolution from checking {}", &[&address])}
+                            <small>{t("Otherwise both apps download the same mail. You can turn it back on in Evolution.")}</small>
                         </span>
                     </label>
                 })}
                 <div class="gm-card__actions">
-                    <button class="gm-btn" on:click=move |_| step.set(Step::Account)>"Back"</button>
-                    <button class="gm-btn gm-btn--primary" on:click=move |_| step.set(Step::Look)>"Continue"</button>
+                    <button class="gm-btn" on:click=move |_| step.set(Step::Account)>{t("Back")}</button>
+                    <button class="gm-btn gm-btn--primary" on:click=move |_| step.set(Step::Look)>{t("Continue")}</button>
                 </div>
             }
         }
@@ -373,66 +374,68 @@ pub fn Onboarding(
                 </button>
             }
         };
-        let desktop_text = if desktop_palette.get() { "Your theme’s colours, light or dark as it is" } else { "Light or dark, as your desktop is" };
+        let desktop_text = if desktop_palette.get() { t("Your theme’s colours, light or dark as it is") } else { t("Light or dark, as your desktop is") };
         view! {
-            <p class="gm-step">"Step " {move || steps_total()} " of " {steps_total}</p>
-            <h2>"Pick a look"</h2>
-            <div class="gm-looks" role="radiogroup" aria-label="Look">
-                {option(Theme::Desktop, "Like my desktop", desktop_text.into())}
-                {option(Theme::Light, "Light", "Always light, in the same colours".into())}
-                {option(Theme::Dark, "Dark", "Always dark, in the same colours".into())}
+            <p class="gm-step">{move || tf("Step {} of {}", &[&steps_total(), &steps_total()])}</p>
+            <h2>{t("Pick a look")}</h2>
+            <div class="gm-looks" role="radiogroup" aria-label=t("Look")>
+                {option(Theme::Desktop, t("Like my desktop"), desktop_text.into())}
+                {option(Theme::Light, t("Light"), t("Always light, in the same colours").into())}
+                {option(Theme::Dark, t("Dark"), t("Always dark, in the same colours").into())}
             </div>
             <div class="gm-preview" aria-hidden="true">
                 <div class="gm-row is-unread" aria-selected="true">
                     {crate::app::avatar("Marta Kowalska")}
                     <span class="gm-row__from">"Marta Kowalska"</span><span class="gm-row__date">"14:32"</span>
-                    <span class="gm-row__subject">"Dinner on Friday?"</span>
-                    <span class="gm-row__snippet">"Are we still on for Friday? I booked the table for seven."</span>
+                    <span class="gm-row__subject">{t("Dinner on Friday?")}</span>
+                    <span class="gm-row__snippet">{t("Are we still on for Friday? I booked the table for seven.")}</span>
                 </div>
                 <div class="gm-row">
                     {crate::app::avatar("Studio Lumen")}
-                    <span class="gm-row__from">"Studio Lumen"</span><span class="gm-row__date">"Yesterday"</span>
-                    <span class="gm-row__subject">"Your prints are ready"</span>
-                    <span class="gm-row__snippet">"Twelve prints on matte paper, ready for pickup."</span>
+                    <span class="gm-row__from">"Studio Lumen"</span><span class="gm-row__date">{t("Yesterday")}</span>
+                    <span class="gm-row__subject">{t("Your prints are ready")}</span>
+                    <span class="gm-row__snippet">{t("Twelve prints on matte paper, ready for pickup.")}</span>
                 </div>
             </div>
             <div class="gm-card__actions">
-                <button class="gm-btn" on:click=move |_| step.set(if account.get_untracked().is_some() { Step::Import } else { Step::Folder })>"Back"</button>
-                <button class="gm-btn gm-btn--primary" on:click=move |_| finish()>"Finish setup"</button>
+                <button class="gm-btn" on:click=move |_| step.set(if account.get_untracked().is_some() { Step::Import } else { Step::Folder })>{t("Back")}</button>
+                <button class="gm-btn gm-btn--primary" on:click=move |_| finish()>{t("Finish setup")}</button>
             </div>
         }
     };
 
     let saving = move || {
         view! {
-            <h2>"Setting up"</h2>
-            <p>{move || if account.get().is_some() { "Copying your mail. This takes a moment the first time." } else { "Saving your settings…" }}</p>
+            <h2>{t("Setting up")}</h2>
+            <p>{move || if account.get().is_some() { t("Copying your mail. This takes a moment the first time.") } else { t("Saving your settings…") }}</p>
         }
     };
 
     let done = move || {
         let (title, text, ok) = match outcome.get() {
             Some(Ok(r)) if account.get_untracked().is_some() => (
-                "All set",
-                format!(
+                t("All set"),
+                tf(
                     "{} copied.{} New mail arrives every 5 minutes, with a notification.",
-                    count(r.added, "message"),
-                    if r.skipped > 0 { format!(" {} skipped because they were already there.", count(r.skipped, "copy")) } else { String::new() }
+                    &[
+                        &count(r.added, "message"),
+                        &if r.skipped > 0 { tf(" {} skipped because they were already there.", &[&count(r.skipped, "copy")]) } else { String::new() },
+                    ],
                 ),
                 true,
             ),
-            Some(Ok(_)) => ("All set", format!("glassmail reads {}.", folder_path.get_untracked()), true),
-            Some(Err(e)) => ("Setup didn’t finish", e, false),
-            None => ("Setting up", String::new(), false),
+            Some(Ok(_)) => (t("All set"), tf("glassmail reads {}.", &[&folder_path.get_untracked()]), true),
+            Some(Err(e)) => (t("Setup didn’t finish"), crate::i18n::said(&e), false),
+            None => (t("Setting up"), String::new(), false),
         };
         view! {
             <h2>{title}</h2>
             <p>{text}</p>
             <div class="gm-card__actions">
                 {if ok {
-                    view! { <button class="gm-btn gm-btn--primary" on:click=move |_| on_done.run(())>"Open my inbox"</button> }.into_any()
+                    view! { <button class="gm-btn gm-btn--primary" on:click=move |_| on_done.run(())>{t("Open my inbox")}</button> }.into_any()
                 } else {
-                    view! { <button class="gm-btn" on:click=move |_| step.set(Step::Look)>"Back"</button> }.into_any()
+                    view! { <button class="gm-btn" on:click=move |_| step.set(Step::Look)>{t("Back")}</button> }.into_any()
                 }}
             </div>
         }
@@ -482,9 +485,9 @@ pub fn default_port(protocol: Protocol, security: Security) -> u16 {
 }
 
 fn count(n: usize, word: &str) -> String {
-    match (n, word) {
-        (1, w) => format!("1 {w}"),
-        (n, "copy") => format!("{n} copies"),
-        (n, w) => format!("{n} {w}s"),
+    match (crate::i18n::polish(), n, word) {
+        (true, ..) => crate::i18n::count(n, word),
+        (false, n, "copy") if n != 1 => format!("{n} copies"),
+        (false, n, w) => crate::i18n::count(n, w),
     }
 }

@@ -164,6 +164,18 @@ pub struct Writing {
 pub struct Look {
     pub theme: Theme,
     pub dark_mail: bool,
+    #[serde(default)]
+    pub language: Language,
+}
+
+/// The interface's language; `Auto` follows the system.
+#[derive(Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    #[default]
+    Auto,
+    En,
+    Pl,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]

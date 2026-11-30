@@ -1,6 +1,7 @@
 mod api;
 mod app;
 mod compose;
+mod i18n;
 mod icons;
 mod keys;
 mod onboarding;
@@ -14,5 +15,6 @@ use leptos::prelude::*;
 
 fn main() {
     console_error_panic_hook::set_once();
+    i18n::init();
     mount_to_body(App)
 }

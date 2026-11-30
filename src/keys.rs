@@ -74,8 +74,9 @@ impl Action {
         }
     }
 
+    /// What it does, in the interface's language.
     pub fn label(self) -> &'static str {
-        match self {
+        crate::i18n::t(match self {
             Action::Next => "Next message",
             Action::Previous => "Previous message",
             Action::Search => "Search",
@@ -94,7 +95,7 @@ impl Action {
             Action::Settings => "Open Settings",
             Action::Tour => "Show the tour",
             Action::NextAccount => "Next account (Ctrl+1 … Ctrl+9 go straight to one)",
-        }
+        })
     }
 
     pub fn default_key(self) -> &'static str {
@@ -154,7 +155,7 @@ pub fn clashes(map: &[(Action, String)]) -> Vec<Action> {
 /// How a key is written on a key cap.
 pub fn show(key: &str) -> String {
     match key {
-        " " => "Space".into(),
+        " " => crate::i18n::t("Space").into(),
         k if k.chars().count() == 1 => k.to_string(),
         k => k.to_string(),
     }

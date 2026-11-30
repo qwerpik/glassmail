@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use leptos::{ev, html, prelude::*, task::spawn_local};
 
+use crate::i18n::{t, tf};
 use crate::api::{self, Contact, Draft, FileInfo};
 use crate::{icons, suggest};
 
@@ -23,10 +24,10 @@ pub fn Compose(
     on_close: Callback<Option<String>>,
 ) -> impl IntoView {
     let title = match (&start.origin, &start.saved) {
-        (Some(o), _) if o.flag == "P" => "Forward",
-        (Some(_), _) => "Reply",
-        (None, Some(_)) => "Draft",
-        (None, None) => "New message",
+        (Some(o), _) if o.flag == "P" => t("Forward"),
+        (Some(_), _) => t("Reply"),
+        (None, Some(_)) => t("Draft"),
+        (None, None) => t("New message"),
     };
     let focus_body = !start.to.trim().is_empty();
     let draft = RwSignal::new(start);
@@ -72,9 +73,9 @@ pub fn Compose(
         let d = draft.get_untracked();
         spawn_local(async move {
             match api::send_draft(d).await {
-                Ok(()) => on_close.run(Some("Sent".into())),
+                Ok(()) => on_close.run(Some(t("Sent").into())),
                 Err(e) => {
-                    error.set(Some(e));
+                    error.set(Some(crate::i18n::said(&e)));
                     sending.set(false);
                     closed.set_value(false);
                 }
@@ -97,7 +98,7 @@ pub fn Compose(
                     saved_edits.set_value(n);
                     state.set("Saved in Drafts".into());
                 }
-                Err(e) => state.set(e),
+                Err(e) => state.set(crate::i18n::said(&e)),
             }
             in_flight.set_value(false);
             if send_after_save.get_value() {
@@ -149,7 +150,7 @@ pub fn Compose(
                 on_close.run(Some(e));
                 return;
             }
-            on_close.run(Some("Saved in Drafts".into()));
+            on_close.run(Some(t("Saved in Drafts").into()));
         });
     };
     let discard = move || {
@@ -161,8 +162,8 @@ pub fn Compose(
         spawn_local(async move {
             match saved {
                 (account, Some(id)) => match api::discard_draft(account, id).await {
-                    Ok(()) => on_close.run(Some("Draft deleted".into())),
-                    Err(e) => on_close.run(Some(e)),
+                    Ok(()) => on_close.run(Some(t("Draft deleted").into())),
+                    Err(e) => on_close.run(Some(crate::i18n::said(&e))),
                 },
                 _ => on_close.run(None),
             }
@@ -187,7 +188,7 @@ pub fn Compose(
         spawn_local(async move {
             match api::pick_files().await {
                 Ok(picked) => add_files(picked),
-                Err(e) => error.set(Some(e)),
+                Err(e) => error.set(Some(crate::i18n::said(&e))),
             }
         });
     };
@@ -303,7 +304,7 @@ pub fn Compose(
                 }
             />
             {move || (suggesting.get() == Some(which)).then(|| view! {
-                <ul class="gm-suggest" role="listbox" aria-label="Suggestions">
+                <ul class="gm-suggest" role="listbox" aria-label=t("Suggestions")>
                     {move || picks
                         .get()
                         .into_iter()
@@ -339,13 +340,13 @@ pub fn Compose(
             <header class="gm-compose__head">
                 <h2>{title}</h2>
                 <span class="gm-compose__state" role="status">{move || state.get()}</span>
-                <button class="gm-icon-btn" aria-label="Close" data-tip="Close, keeping the draft (Esc)" on:click=move |_| close()>
+                <button class="gm-icon-btn" aria-label=t("Close") data-tip=t("Close, keeping the draft (Esc)") on:click=move |_| close()>
                     <span class="gm-ico" inner_html=icons::svg("close")></span>
                 </button>
             </header>
             <div class="gm-compose__fields">
                 <label class="gm-compose__field">
-                    <span>"From"</span>
+                    <span>{t("From")}</span>
                     {if several {
                         view! {
                             <select on:change=move |ev| {
@@ -368,28 +369,28 @@ pub fn Compose(
                     }}
                 </label>
                 <label class="gm-compose__field">
-                    <span>"To"</span>
+                    <span>{t("To")}</span>
                     {address("to", |d| d.to.clone(), |d, v| d.to = v, to_box)}
                     {move || (!copies.get()).then(|| view! {
-                        <button class="gm-link gm-compose__more" on:click=move |_| copies.set(true)>"Cc and Bcc"</button>
+                        <button class="gm-link gm-compose__more" on:click=move |_| copies.set(true)>{t("Cc and Bcc")}</button>
                     })}
                 </label>
                 {move || copies.get().then(|| view! {
                     <label class="gm-compose__field">
-                        <span>"Cc"</span>
+                        <span>{t("Cc")}</span>
                         {address("cc", |d| d.cc.clone(), |d, v| d.cc = v, NodeRef::new())}
                     </label>
                     <label class="gm-compose__field">
-                        <span>"Bcc"</span>
+                        <span>{t("Bcc")}</span>
                         {address("bcc", |d| d.bcc.clone(), |d, v| d.bcc = v, NodeRef::new())}
                     </label>
                 })}
-                {field("Subject", |d| d.subject.clone(), |d, v| d.subject = v)}
+                {field(t("Subject"), |d| d.subject.clone(), |d, v| d.subject = v)}
             </div>
             <textarea
                 class="gm-compose__body"
                 node_ref=body_box
-                aria-label="Message"
+                aria-label=t("Message")
                 prop:value=draft.with_untracked(|d| d.body.clone())
                 on:input=move |ev| {
                     draft.update(|d| d.body = event_target_value(&ev));
@@ -397,13 +398,13 @@ pub fn Compose(
                 }
             ></textarea>
             {move || (!files.with(Vec::is_empty)).then(|| view! {
-                <ul class="gm-attachments gm-compose__files" aria-label="Attachments">
+                <ul class="gm-attachments gm-compose__files" aria-label=t("Attachments")>
                     {files
                         .get()
                         .into_iter()
                         .map(|f| {
                             let path = f.path.clone();
-                            let label = format!("Remove {}", f.name);
+                            let label = tf("Remove {}", &[&f.name]);
                             view! {
                                 <li>
                                     <span class="gm-attachment">
@@ -411,7 +412,7 @@ pub fn Compose(
                                         <span>{f.name}</span>
                                         <span class="gm-attachments__size">{size(f.size)}</span>
                                     </span>
-                                    <button class="gm-attachment__save" aria-label=label data-tip="Remove" on:click=move |_| remove_file(path.clone())>
+                                    <button class="gm-attachment__save" aria-label=label data-tip=t("Remove") on:click=move |_| remove_file(path.clone())>
                                         <span class="gm-ico" inner_html=icons::svg("close")></span>
                                     </button>
                                 </li>
@@ -424,15 +425,15 @@ pub fn Compose(
             <footer class="gm-compose__foot">
                 <button class="gm-btn" on:click=attach>
                     <span class="gm-ico" inner_html=icons::svg("attach_file")></span>
-                    "Attach"
+                    {t("Attach")}
                 </button>
-                <span class="gm-compose__hint">"or drop files on the window"</span>
-                <button class="gm-icon-btn" aria-label="Delete draft" data-tip="Delete draft" on:click=move |_| discard()>
+                <span class="gm-compose__hint">{t("or drop files on the window")}</span>
+                <button class="gm-icon-btn" aria-label=t("Delete draft") data-tip=t("Delete draft") on:click=move |_| discard()>
                     <span class="gm-ico" inner_html=icons::svg("delete")></span>
                 </button>
-                <button class="gm-btn gm-btn--primary" data-tip="Send (Ctrl+Enter)" disabled=move || sending.get() on:click=move |_| send()>
+                <button class="gm-btn gm-btn--primary" data-tip=t("Send (Ctrl+Enter)") disabled=move || sending.get() on:click=move |_| send()>
                     <span class="gm-ico" inner_html=icons::svg("send")></span>
-                    {move || if sending.get() { "Sending…" } else { "Send" }}
+                    {move || if sending.get() { t("Sending…") } else { t("Send") }}
                 </button>
             </footer>
         </section>

@@ -122,11 +122,37 @@ pub struct Look {
     /// Show HTML mail in the dark theme's colours (the sun button undoes it).
     #[serde(default = "yes")]
     pub dark_mail: bool,
+    /// The interface's language; `auto` follows the system.
+    #[serde(default)]
+    pub language: Language,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    #[default]
+    Auto,
+    En,
+    Pl,
+}
+
+impl Language {
+    /// Polish, or English: the setting, else the system's language.
+    pub fn polish(self) -> bool {
+        match self {
+            Language::Pl => true,
+            Language::En => false,
+            Language::Auto => ["LC_ALL", "LC_MESSAGES", "LANG"]
+                .iter()
+                .find_map(|v| std::env::var(v).ok().filter(|l| !l.is_empty()))
+                .is_some_and(|l| l.to_lowercase().starts_with("pl")),
+        }
+    }
 }
 
 impl Default for Look {
     fn default() -> Self {
-        Look { theme: Theme::default(), dark_mail: true }
+        Look { theme: Theme::default(), dark_mail: true, language: Language::default() }
     }
 }
 
