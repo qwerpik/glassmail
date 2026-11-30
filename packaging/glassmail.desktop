@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=glassmail
+GenericName=Mail
+Comment=Your mail, in Material 3 Expressive
+Exec=glassmail
+Icon=glassmail
+Terminal=false
+Categories=Network;Email;
+Keywords=mail;email;inbox;poczta;
+StartupWMClass=glassmail
