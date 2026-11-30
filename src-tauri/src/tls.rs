@@ -54,11 +54,22 @@ pub fn smtp_parameters(host: &str) -> Result<TlsParameters, lettre::transport::s
 
 #[cfg(target_os = "android")]
 pub fn init_android() -> Result<(), jni::errors::Error> {
+    use jni::{errors::Error, objects::JObject};
+
     let context = ndk_context::android_context();
-    // Tao keeps the application context's global reference alive for the process.
+    // Tao provides the process VM and keeps its global application reference alive.
     let vm = unsafe { jni::JavaVM::from_raw(context.vm().cast()) };
     vm.attach_current_thread_for_scope(|env| {
-        let application = unsafe { jni::objects::JObject::from_raw(env, context.context().cast()) };
+        if env.exception_check() {
+            return Err(Error::JavaException);
+        }
+        let raw_env = env.get_raw();
+        // Make a reference owned by this JNI frame before wrapping it as a JObject.
+        let local = unsafe { ((**raw_env).v1_2.NewLocalRef)(raw_env, context.context().cast()) };
+        if local.is_null() {
+            return Err(Error::NullPtr("Android application context"));
+        }
+        let application = unsafe { JObject::from_raw(env, local) };
         rustls_platform_verifier::android::init_with_env(env, application)
     })
 }

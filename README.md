@@ -73,6 +73,7 @@ The Linux binary is `target/release/glassmail`. The Windows build produces `targ
 Install JDK 17 and Android SDK command-line tools. Set `JAVA_HOME` to the JDK and `ANDROID_HOME` to the SDK. Android 7.0 (API 24) and later are supported.
 
 ```sh
+export PATH="$JAVA_HOME/bin:$PATH"
 export NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses
 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
