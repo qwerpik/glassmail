@@ -736,7 +736,10 @@ username = "me@example.com""#)
             ..Draft::default()
         };
         let sent = String::from_utf8(build(&draft, &me, Kind::Send, "<i@example.com>", SystemTime::now(), Some(&quote)).unwrap().formatted()).unwrap();
-        assert!(sent.contains("multipart/alternative") && sent.contains("text/html") && sent.contains("Yes &lt;3"));
+        assert!(sent.contains("multipart/alternative") && sent.contains("text/html"));
+        let parsed = MessageParser::default().parse(sent.as_bytes()).unwrap();
+        let html = parsed.html_part(0).map(|p| String::from_utf8_lossy(p.contents()).into_owned()).unwrap_or_default();
+        assert!(html.contains("Yes &lt;3") && html.contains("<b>Friday</b>"));
         assert!(!sent.contains(ORIGIN_HEADER));
         let kept = String::from_utf8(build(&draft, &me, Kind::Draft, "<i@example.com>", SystemTime::now(), Some(&quote)).unwrap().formatted()).unwrap();
         assert!(kept.contains("X-Glassmail-Origin: R 1.a Inbox"));
