@@ -10,7 +10,7 @@ glassmail goes all in on [Material 3 Expressive](https://m3.material.io): heavy,
 
 Its colours are Material dynamic colour in the Expressive variant, which turns the secondary and tertiary hues away from the seed, plus eight pastel hues harmonised with it. On [Omarchy](https://omarchy.org) the current theme's accent is the seed, so the whole scheme follows when you switch themes, light or dark as the theme is. Elsewhere it uses its own sea-green seed and the system's light or dark. Setup and Settings also offer always light or always dark, in the same colours. The scheme comes from [`material-colors`](https://crates.io/crates/material-colors) (a port of Google's material-color-utilities), so contrast is the Material spec's.
 
-## Where things live
+## Where things live on Linux
 
 | What | Where |
 |---|---|
@@ -19,6 +19,10 @@ Its colours are Material dynamic colour in the Expressive variant, which turns t
 | Which server messages were fetched | `~/.local/share/glassmail/pop3-<address>.json`, `imap-<address>.json` |
 | Search index, header cache | `~/.local/share/glassmail/index/`, `cache/messages.json` (both rebuilt when deleted) |
 | Password | the system keyring (Secret Service), `application=glassmail` |
+
+Windows uses `%APPDATA%\glassmail` for settings and mail. Passwords are stored in Windows Credential Manager. Windows Maildirs use `!2,` for the flags in filenames. Setup can import local Thunderbird mail from `%APPDATA%\Thunderbird\Profiles`.
+
+Android keeps settings and mail in the app's private data directory. Passwords are encrypted with an AES-GCM key held by Android Keystore. The ciphertext stays in private, non-backed-up storage. Attachment saves use the system document picker, where you can choose Downloads. Picked attachments are copied into private storage so saved drafts can still access them later. Mail checks run while the app process is active. Android background sync and importing from other mail apps are outside this port.
 
 Over POP3, mail stays on the server for `keep_days` (default 14) after glassmail fetches it, then it's deleted there; `0` keeps it. IMAP copies Inbox, Sent, Drafts and Junk and never changes anything on the server. glassmail checks every `check_minutes` (default 5) and watches the Maildir, so changes show at once.
 
@@ -51,7 +55,44 @@ cargo install trunk --locked
 npx @tauri-apps/cli dev      # or: cargo tauri dev
 ```
 
-Release build: `npx @tauri-apps/cli build --no-bundle` (binary in `target/release/glassmail`).
+### Linux and Windows builds
+
+```sh
+# Linux
+npx -y @tauri-apps/cli@2.12.4 build --no-bundle
+
+# Windows from Linux, with cargo-xwin and LLVM installed
+rustup target add x86_64-pc-windows-msvc
+npx -y @tauri-apps/cli@2.12.4 build --runner cargo-xwin --target x86_64-pc-windows-msvc --no-bundle
+```
+
+The Linux binary is `target/release/glassmail`. The Windows build produces `target/x86_64-pc-windows-msvc/release/glassmail.exe` and requires Microsoft Edge WebView2 Runtime on the machine that runs it.
+
+### Android builds
+
+Install JDK 17 and Android SDK command-line tools. Set `JAVA_HOME` to the JDK and `ANDROID_HOME` to the SDK. Android 7.0 (API 24) and later are supported.
+
+```sh
+export NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses
+"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+  'platform-tools' 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+rustup target add aarch64-linux-android x86_64-linux-android
+npx -y @tauri-apps/cli@2.12.4 android build --apk --debug --target aarch64 x86_64
+```
+
+The Gradle project is checked in under `src-tauri/gen/android`. The APK is under `src-tauri/gen/android/app/build/outputs/apk/`. The command above produces a debug-signed APK for both arm64 devices and x86_64 emulators. Use `--target aarch64` for an arm64-only build.
+
+For distribution, run the same command without `--debug`. Sign the resulting unsigned APK with a release key stored outside the repository. Use the same key for future updates. [Android signing guide](https://developer.android.com/build/building-cmdline#sign_cmdline).
+
+```sh
+keytool -genkeypair -keystore /path/to/glassmail-release.jks -alias glassmail -keyalg RSA -keysize 2048 -validity 10000
+sdk_build_tools="$ANDROID_HOME/build-tools/36.0.0"
+"$sdk_build_tools/zipalign" -P 16 -f 4 /path/to/app-unsigned.apk /path/to/app-aligned.apk
+"$sdk_build_tools/apksigner" sign --ks /path/to/glassmail-release.jks --ks-key-alias glassmail \
+  --out /path/to/glassmail-release.apk /path/to/app-aligned.apk
+"$sdk_build_tools/apksigner" verify --verbose /path/to/glassmail-release.apk
+```
 
 ## Layout
 
