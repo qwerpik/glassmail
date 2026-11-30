@@ -2,7 +2,7 @@
 
 A mail client in Material 3 Expressive. Written in Rust: [Tauri 2](https://tauri.app) for the desktop shell, [Leptos](https://leptos.dev) for the interface.
 
-**Status: v0.6.** glassmail fetches your mail itself, over POP3 or IMAP (Gmail works with an app password), into its own Maildir, with the password in the system keyring, for as many accounts as you like. It writes and sends too: new messages, replies and forwards with quoting, drafts kept while you type, attachments from the picker or dropped on the window, a signature, and a copy of everything sent in Sent. Replies are grouped into conversations, and search goes through the whole text with filters like `from:` and `has:attachment`. The first run takes over an account Evolution already has or sets up a new one, copies your old mail from Evolution and Thunderbird without duplicates, and ends with a short tour. Every shortcut can be changed in Settings (`,`). What's next: see [ROADMAP.md](ROADMAP.md).
+**Status: v0.7.0.** glassmail fetches your mail itself, over POP3 or IMAP (Gmail works with an app password), into its own Maildir, with the password in the system keyring, for as many accounts as you like. It writes and sends too: new messages, replies and forwards with quoting, drafts kept while you type, attachments from the picker or dropped on the window, a signature, and a copy of everything sent in Sent. Replies are grouped into conversations, and search goes through the whole text with filters like `from:` and `has:attachment`. The first run takes over an account Evolution already has or sets up a new one, copies your old mail from Evolution and Thunderbird without duplicates, and ends with a short tour. Every shortcut can be changed in Settings (`,`). What's next: see [ROADMAP.md](ROADMAP.md).
 
 ![glassmail in the dark look, a conversation open](design/screenshots/en-dark-conversation.png)
 
@@ -71,22 +71,40 @@ cargo install trunk --locked
 npx @tauri-apps/cli dev      # or: cargo tauri dev
 ```
 
-### Linux and Windows builds
+### Linux and Windows packages
 
 ```sh
-# Linux
-npx -y @tauri-apps/cli@2.12.4 build --no-bundle
+# Linux, with the Tauri system dependencies listed in .github/workflows/ci.yml
+npx -y @tauri-apps/cli@2.12.4 build --bundles appimage,deb
 
-# Windows from Linux, with cargo-xwin and LLVM installed
+# On Windows
+npx -y @tauri-apps/cli@2.12.4 build --bundles nsis
+
+# From Linux, with cargo-xwin, LLVM and makensis installed
 rustup target add x86_64-pc-windows-msvc
-npx -y @tauri-apps/cli@2.12.4 build --runner cargo-xwin --target x86_64-pc-windows-msvc --no-bundle
+npx -y @tauri-apps/cli@2.12.4 build --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis
 ```
 
-The Linux binary is `target/release/glassmail`. The Windows build produces `target/x86_64-pc-windows-msvc/release/glassmail.exe` and requires Microsoft Edge WebView2 Runtime on the machine that runs it.
+Packages are under `target/release/bundle/` for native builds and `target/x86_64-pc-windows-msvc/release/bundle/` when cross-compiling. Use `--no-bundle` in place of `--bundles …` for the plain binary. Windows uses Microsoft Edge WebView2 Runtime.
+
+The v0.7.0 app ID moves WebView storage to a new directory on Linux and Windows. Desktop accounts and mail still use the glassmail directories listed above. Android treats the new package as a separate app with its own mailbox, settings, and keys.
+
+The [source PKGBUILD](packaging/arch/PKGBUILD) builds from git. The [glassmail-bin recipe](packaging/arch/glassmail-bin/PKGBUILD) extracts the x86_64 Debian release asset. After publishing that asset, fill in its SHA-256 checksum, verify the URL, and regenerate `.SRCINFO` with `makepkg --printsrcinfo > .SRCINFO`.
+
+### Flatpak
+
+The [Flatpak manifest](packaging/flatpak/io.github.qwerpik.glassmail.yml) uses GNOME 50. With the GNOME SDK, Rust and Node SDK extensions, and [flatpak-cargo-generator](https://github.com/flatpak/flatpak-builder-tools/tree/master/cargo) available, run from the repository root.
+
+```sh
+python3 /path/to/flatpak-cargo-generator.py Cargo.lock -o packaging/flatpak/cargo-sources.json
+flatpak-builder --user --install-deps-from=flathub --force-clean flatpak-build packaging/flatpak/io.github.qwerpik.glassmail.yml
+```
+
+The generator pins the crate downloads so Cargo and Trunk can run offline inside the build sandbox. Regenerate the file when `Cargo.lock` changes. Keep the WASM standard library in the manifest in sync with the Rust SDK extension and the wasm-bindgen download in sync with `Cargo.lock`. For Flathub submission, replace the local source directory with a pinned release source and add hosted screenshots to the AppStream metadata. The sandbox stores its profile separately under `~/.var/app/io.github.qwerpik.glassmail/`.
 
 ### Android builds
 
-Install JDK 17 and Android SDK command-line tools. Set `JAVA_HOME` to the JDK and `ANDROID_HOME` to the SDK. Android 7.0 (API 24) and later are supported.
+Install JDK 17 and the Android SDK command-line tools. Set `JAVA_HOME` to the JDK and `ANDROID_HOME` to the SDK. The release targets API 36 and supports Android 7.0 (API 24) and later on arm64 and x86_64.
 
 ```sh
 export PATH="$JAVA_HOME/bin:$PATH"
@@ -95,21 +113,20 @@ export NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
   'platform-tools' 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
 rustup target add aarch64-linux-android x86_64-linux-android
-npx -y @tauri-apps/cli@2.12.4 android build --apk --debug --target aarch64 x86_64
+npx -y @tauri-apps/cli@2.12.4 android build --aab --apk --target aarch64 x86_64
 ```
 
-The Gradle project is checked in under `src-tauri/gen/android`. The APK is under `src-tauri/gen/android/app/build/outputs/apk/`. The command above produces a debug-signed APK for both arm64 devices and x86_64 emulators. Use `--target aarch64` for an arm64-only build.
+The AAB and APK are under `src-tauri/gen/android/app/build/outputs/`. Release builds are unsigned by default. For local testing, add `--debug --apk` and omit `--aab` to build a debug-signed APK. The Play package is `io.github.qwerpik.glassmail`. Update `bundle.android.versionCode` for each Play release using `major * 1000000 + minor * 1000 + patch` (7000 for v0.7.0).
 
-For distribution, run the same command without `--debug`. Sign the resulting unsigned APK with a release key stored outside the repository. Use the same key for future updates. [Android signing guide](https://developer.android.com/build/building-cmdline#sign_cmdline).
+For Google Play, create an upload key outside the checkout and keep a backup.
 
 ```sh
-keytool -genkeypair -keystore /path/to/glassmail-release.jks -alias glassmail -keyalg RSA -keysize 2048 -validity 10000
-sdk_build_tools="$ANDROID_HOME/build-tools/36.0.0"
-"$sdk_build_tools/zipalign" -P 16 -f 4 /path/to/app-unsigned.apk /path/to/app-aligned.apk
-"$sdk_build_tools/apksigner" sign --ks /path/to/glassmail-release.jks --ks-key-alias glassmail \
-  --out /path/to/glassmail-release.apk /path/to/app-aligned.apk
-"$sdk_build_tools/apksigner" verify --verbose /path/to/glassmail-release.apk
+packaging/android/make-upload-key.sh /private/path/glassmail-upload.p12
 ```
+
+Set `GLASSMAIL_KEYSTORE`, `GLASSMAIL_KEYSTORE_PASSWORD`, `GLASSMAIL_KEY_ALIAS`, and `GLASSMAIL_KEY_PASSWORD`. Alternatively, put `storeFile`, `storePassword`, `keyAlias`, and `keyPassword` in the ignored `src-tauri/gen/android/keystore.properties`. Use the same password for both password fields with the PKCS12 key from the script. Rebuild and upload the signed AAB to a Play Console test track using [Play App Signing](https://developer.android.com/studio/publish/app-signing#app-signing-google-play). R8 is disabled because the app uses Java/Kotlin methods and classes through JNI and reflection.
+
+The [release workflow](.github/workflows/release.yml) builds these five Android, Linux, and Windows artifacts on a `v*` tag and attaches them to a draft GitHub release. To enable Android signing in CI, configure `GLASSMAIL_KEYSTORE_BASE64` with the base64-encoded keystore and set the three password and alias secrets above.
 
 ## Layout
 

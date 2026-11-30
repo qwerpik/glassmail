@@ -1,0 +1,25 @@
+# Update the release URL and checksum from the published x86_64 Debian asset.
+pkgname=glassmail-bin
+pkgver=0.7.0
+pkgrel=1
+pkgdesc="A mail client in Material 3 Expressive (POP3, IMAP, SMTP, Maildir)"
+arch=('x86_64')
+url="https://github.com/qwerpik/glassmail"
+license=('custom')
+depends=('webkit2gtk-4.1' 'gtk3' 'libsecret' 'dbus' 'hicolor-icon-theme')
+provides=("glassmail=$pkgver")
+conflicts=('glassmail')
+options=('!strip')
+_release_url="$url/releases/download/v$pkgver"
+_asset="glassmail_${pkgver}_amd64.deb"
+source=("$_release_url/$_asset")
+noextract=("$_asset")
+sha256sums=('0000000000000000000000000000000000000000000000000000000000000000')
+
+package() {
+  bsdtar -xOf "$srcdir/$_asset" data.tar.gz | bsdtar -xf - -C "$pkgdir" usr
+  install -Dm644 "$pkgdir/usr/share/doc/glassmail/OFL-GoogleSansFlex.txt" \
+    "$pkgdir/usr/share/licenses/$pkgname/OFL-GoogleSansFlex.txt"
+  rm "$pkgdir/usr/share/doc/glassmail/OFL-GoogleSansFlex.txt"
+  rmdir "$pkgdir/usr/share/doc/glassmail" "$pkgdir/usr/share/doc"
+}

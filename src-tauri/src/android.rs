@@ -27,7 +27,7 @@ static PICKS: AtomicU64 = AtomicU64::new(0);
 pub fn plugin() -> TauriPlugin<Wry> {
     Builder::new("glassmail-android")
         .setup(|_, api| {
-            let handle = api.register_android_plugin("com.glassmail.app", "PlatformPlugin")?;
+            let handle = api.register_android_plugin("io.github.qwerpik.glassmail", "PlatformPlugin")?;
             let _ = PLATFORM.set(handle);
             Ok(())
         })

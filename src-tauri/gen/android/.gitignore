@@ -16,6 +16,9 @@ build
 local.properties
 key.properties
 keystore.properties
+*.jks
+*.keystore
+*.p12
 
 /.tauri
 /tauri.settings.gradle

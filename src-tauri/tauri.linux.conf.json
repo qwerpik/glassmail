@@ -1,0 +1,20 @@
+{
+  "bundle": {
+    "linux": {
+      "appimage": {
+        "files": {
+          "/usr/share/icons/hicolor/scalable/apps/glassmail.svg": "../design/icon.svg",
+          "/usr/share/doc/glassmail/OFL-GoogleSansFlex.txt": "../public/fonts/OFL.txt"
+        }
+      },
+      "deb": {
+        "desktopTemplate": "../packaging/glassmail.desktop",
+        "section": "mail",
+        "files": {
+          "/usr/share/icons/hicolor/scalable/apps/glassmail.svg": "../design/icon.svg",
+          "/usr/share/doc/glassmail/OFL-GoogleSansFlex.txt": "../public/fonts/OFL.txt"
+        }
+      }
+    }
+  }
+}

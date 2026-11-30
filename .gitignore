@@ -1,3 +1,5 @@
 /dist/
 /target/
+/.flatpak-builder/
+/flatpak-build/
 /src-tauri/gen/schemas/

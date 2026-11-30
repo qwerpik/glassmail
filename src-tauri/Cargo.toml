@@ -1,6 +1,6 @@
 [package]
 name = "glassmail"
-version = "0.6.0"
+version = "0.7.0"
 description = "A mail client under glass"
 authors = ["qwerpik"]
 edition = "2024"
