@@ -233,7 +233,7 @@ async fn trust_sender(address: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn move_messages(account: String, folder: String, ids: Vec<String>, to: String) -> Result<(), String> {
+async fn move_messages(account: String, folder: String, ids: Vec<String>, to: String) -> Result<Vec<String>, String> {
     blocking(move || maildir::move_to(&account, &folder, &ids, &to)).await
 }
 

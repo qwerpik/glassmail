@@ -10,7 +10,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    fs,
+    fs, io,
     path::{Path, PathBuf},
     sync::{LazyLock, Mutex},
 };
@@ -588,23 +588,77 @@ fn image_type(part: &mail_parser::MessagePart) -> Option<String> {
         .then(|| format!("image/{}", sub.to_ascii_lowercase()))
 }
 
-/// Moves messages to another folder of the same account, made when it doesn't
-/// exist yet. Files keep their names, so their flags and ids stay the same.
-pub fn move_to(account: &str, folder: &str, ids: &[String], to: &str) -> Result<(), String> {
+/// Moves messages to another folder, preserving their flags. Returns the
+/// destination keys in input order, assigning fresh keys on collision.
+pub fn move_to(account: &str, folder: &str, ids: &[String], to: &str) -> Result<Vec<String>, String> {
+    move_between(&root(account)?, folder, ids, to)
+}
+
+fn move_between(root: &Path, folder: &str, ids: &[String], to: &str) -> Result<Vec<String>, String> {
     let to = to.trim();
     let invalid_windows = cfg!(windows) && (to.contains([':', '*', '?', '"', '<', '>', '|'])
         || to.chars().any(char::is_control) || to.ends_with('.') || to.eq_ignore_ascii_case(folder));
     if to.is_empty() || to.contains(['/', '\\', '#']) || to.starts_with('.') || to.contains("..") || to == folder || invalid_windows {
         return Err(format!("Can't move to “{to}”"));
     }
-    let root = root(account)?;
-    let target = crate::store::folder(&root, to);
+    // Other moves can bring in the same key with a different flag suffix.
+    static MOVE_LOCK: Mutex<()> = Mutex::new(());
+    let _guard = MOVE_LOCK.lock().map_err(|e| e.to_string())?;
+    let target = crate::store::folder(root, to);
+    let source = folder_dir(root, folder).ok_or_else(|| format!("Unknown folder {folder}"))?;
+    if source == target {
+        return Err(format!("Can't move to “{to}”"));
+    }
+    let mut source_entries: HashMap<_, _> = entries(&source).into_iter().map(|e| (e.key.clone(), e)).collect();
+    let messages: Vec<_> = ids.iter()
+        .map(|id| source_entries.remove(id).ok_or("This message was moved or deleted in another app"))
+        .collect::<Result<_, _>>()?;
     crate::store::ensure(&target).map_err(|e| e.to_string())?;
-    for id in ids {
-        let (_, entry) = find(&root, folder, id)?;
+    let mut occupied: HashSet<_> = entries(&target).into_iter().map(|e| e.key).collect();
+    let mut moved = Vec::with_capacity(ids.len());
+    for entry in messages {
         let sub = entry.path.parent().and_then(Path::file_name).ok_or("Bad message path")?;
         let name = entry.path.file_name().ok_or("Bad message path")?;
-        fs::rename(&entry.path, target.join(sub).join(name)).map_err(|e| e.to_string())?;
+        let dir = target.join(sub);
+        let mut key = entry.key.clone();
+        let mut destination = dir.join(name);
+        loop {
+            if !occupied.contains(&key) {
+                match rename_noreplace(&entry.path, &destination) {
+                    Ok(()) => break,
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                    Err(e) => return Err(e.to_string()),
+                }
+            }
+            key = format!("{}.glassmail", uuid::Uuid::new_v4());
+            destination = if name.to_string_lossy().contains(crate::store::FLAG_SEPARATOR) {
+                dir.join(format!("{key}{}{}", crate::store::FLAG_SEPARATOR, entry.flags))
+            } else {
+                dir.join(&key)
+            };
+        }
+        occupied.insert(key.clone());
+        moved.push(key);
+    }
+    Ok(moved)
+}
+
+fn rename_noreplace(source: &Path, target: &Path) -> io::Result<()> {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        use rustix::{fs::{CWD, RenameFlags, renameat_with}, io::Errno};
+        match renameat_with(CWD, source, CWD, target, RenameFlags::NOREPLACE) {
+            Ok(()) => return Ok(()),
+            Err(Errno::NOSYS | Errno::INVAL | Errno::OPNOTSUPP) => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    fs::hard_link(source, target)?;
+    if let Err(e) = fs::remove_file(source)
+        && e.kind() != io::ErrorKind::NotFound
+    {
+        let _ = fs::remove_file(target);
+        return Err(e);
     }
     Ok(())
 }
@@ -844,6 +898,31 @@ mod tests {
         assert!(list("", "Trash").unwrap().is_empty());
         assert!(cache_file().is_file());
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn move_keeps_colliding_messages_and_returns_keys_for_undo() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+        let archive = crate::store::folder(root, "Archive");
+        crate::store::ensure(root).unwrap();
+        crate::store::ensure(&archive).unwrap();
+        let sep = crate::store::FLAG_SEPARATOR;
+        fs::write(root.join(format!("cur/same{sep}S")), "moving").unwrap();
+        fs::write(archive.join(format!("cur/same{sep}S")), "already here").unwrap();
+        fs::write(root.join("new/other"), "second").unwrap();
+        fs::write(archive.join(format!("cur/other{sep}F")), "different flags").unwrap();
+        let ids = ["same".into(), "other".into()];
+        let moved = move_between(root, "Inbox", &ids, "Archive").unwrap();
+        assert_ne!(moved[0], ids[0]);
+        assert_ne!(moved[1], ids[1]);
+        assert_eq!(fs::read_to_string(archive.join(format!("cur/same{sep}S"))).unwrap(), "already here");
+        assert_eq!(fs::read_to_string(archive.join(format!("cur/other{sep}F"))).unwrap(), "different flags");
+        assert_eq!(fs::read_to_string(archive.join(format!("cur/{}{sep}S", moved[0]))).unwrap(), "moving");
+        assert_eq!(fs::read_to_string(archive.join("new").join(&moved[1])).unwrap(), "second");
+        assert_eq!(move_between(root, "Archive", &moved, "Inbox").unwrap(), moved);
+        assert_eq!(fs::read_to_string(root.join(format!("cur/{}{sep}S", moved[0]))).unwrap(), "moving");
+        assert_eq!(fs::read_to_string(root.join("new").join(&moved[1])).unwrap(), "second");
     }
 
     /// What one account lists: `GLASSMAIL_CONFIG_DIR=… GLASSMAIL_DATA_DIR=… GM_ACCOUNT=… cargo test -- --ignored --nocapture lists_an_account`.

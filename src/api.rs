@@ -486,7 +486,7 @@ pub async fn trust_sender(address: String) -> Result<(), String> {
     call("trust_sender", AddressArgs { address: &address }).await
 }
 
-pub async fn move_messages(account: String, folder: String, ids: Vec<String>, to: String) -> Result<(), String> {
+pub async fn move_messages(account: String, folder: String, ids: Vec<String>, to: String) -> Result<Vec<String>, String> {
     call("move_messages", MoveArgs { account: &account, folder: &folder, ids: &ids, to: &to }).await
 }
 
