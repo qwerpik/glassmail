@@ -476,6 +476,7 @@ fn notify(app: &AppHandle, new: &[String]) {
     let body = match new {
         [] => return,
         [one] => one.clone(),
+        many if config::polish() => format!("Nowe wiadomości: {}", many.len()),
         many => format!("{} new messages", many.len()),
     };
     let _ = app.notification().builder().title("glassmail").body(body).show();

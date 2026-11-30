@@ -342,18 +342,31 @@ fn build(draft: &Draft, me: &Account, kind: Kind, id: &str, date: SystemTime, qu
 
 /// What a reply puts under your text: who wrote, then their words quoted.
 fn reply_block(o: &Original) -> String {
-    format!("On {}, {} wrote:\n{}", o.date, o.from, quoted(&o.text))
+    format!("{}\n{}", attribution(o), quoted(&o.text))
+}
+
+/// "On Mon 12 Oct 2026, 14:32, Ann <ann@x.org> wrote:"
+fn attribution(o: &Original) -> String {
+    if config::polish() { format!("W dniu {} {} pisze:", o.date, o.from) } else { format!("On {}, {} wrote:", o.date, o.from) }
 }
 
 /// The forwarded message's headline, under the usual line.
 fn forward_head(o: &Original) -> String {
-    let header = [("From", o.from.clone()), ("Date", o.date.clone()), ("Subject", o.subject.clone()), ("To", join(o.to.clone()))]
+    let pl = config::polish();
+    let name = |en: &'static str, pl_name: &'static str| if pl { pl_name } else { en };
+    let header = [
+        (name("From", "Od"), o.from.clone()),
+        (name("Date", "Data"), o.date.clone()),
+        (name("Subject", "Temat"), o.subject.clone()),
+        (name("To", "Do"), join(o.to.clone())),
+    ]
         .iter()
         .filter(|(_, v)| !v.is_empty())
         .map(|(k, v)| format!("{k}: {v}"))
         .collect::<Vec<_>>()
         .join("\n");
-    format!("---------- Forwarded message ----------\n{header}")
+    let line = if pl { "---------- Przekazana wiadomość ----------" } else { "---------- Forwarded message ----------" };
+    format!("{line}\n{header}")
 }
 
 fn forward_block(o: &Original) -> String {
@@ -432,7 +445,7 @@ fn quote_of(msg: &mail_parser::Message, flag: &str) -> Option<HtmlQuote> {
         let head = forward_head(&original).lines().map(escape).collect::<Vec<_>>().join("<br>\n");
         (forward_block(&original), format!("<div>{head}</div>\n<br>\n<div>{inner}</div>"))
     } else {
-        let line = format!("On {}, {} wrote:", original.date, original.from);
+        let line = attribution(&original);
         let html = format!(
             "<div>{}</div>\n<blockquote type=\"cite\" style=\"margin:0 0 0 .8ex;border-left:2px solid #ccc;padding-left:1ex\">{inner}</blockquote>",
             escape(&line)

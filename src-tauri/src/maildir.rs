@@ -723,9 +723,11 @@ fn short_date(ts: i64, now: &DateTime<Local>) -> String {
     }
 }
 
-/// A date as quoted in replies and forwards: `Mon 12 Oct 2026, 14:32`.
+/// A date as quoted in replies and forwards: `Mon 12 Oct 2026, 14:32`,
+/// or `12.10.2026, 14:32` in Polish.
 pub fn full_date(ts: i64) -> String {
-    local(ts).map(|d| d.format("%a %-d %b %Y, %H:%M").to_string()).unwrap_or_default()
+    let format = if config::polish() { "%d.%m.%Y, %H:%M" } else { "%a %-d %b %Y, %H:%M" };
+    local(ts).map(|d| d.format(format).to_string()).unwrap_or_default()
 }
 
 /// Reading-pane dates: `Today, 14:32` or `Mon 12 Oct 2026, 14:32`.

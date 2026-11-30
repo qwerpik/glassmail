@@ -136,6 +136,11 @@ pub enum Language {
     Pl,
 }
 
+/// Whether the interface (and what glassmail writes into mail) is in Polish.
+pub fn polish() -> bool {
+    get().is_ok_and(|c| c.look.language.polish())
+}
+
 impl Language {
     /// Polish, or English: the setting, else the system's language.
     pub fn polish(self) -> bool {
