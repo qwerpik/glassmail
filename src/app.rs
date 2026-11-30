@@ -674,10 +674,11 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
             .position(|r| Sel::of(&r.lead) == Sel::of(&row.lead))
             .and_then(|i| list.get(i + 1).or_else(|| i.checked_sub(1).and_then(|j| list.get(j))))
             .cloned();
-        let moved = Moved { ids: row.ids.clone(), from: from.clone(), to: to.clone() };
         spawn_local(async move {
-            match api::move_messages(from.account, from.folder, row.ids, to.clone()).await {
-                Ok(()) => {
+            match api::move_messages(from.account.clone(), from.folder.clone(), row.ids, to.clone()).await {
+                // The keys they have in `to` now (a clash there gets a fresh one), for Undo.
+                Ok(landed) => {
+                    let moved = Moved { ids: landed, from: from.clone(), to: to.clone() };
                     match &neighbour {
                         Some(n) => open(n),
                         None => {
@@ -700,9 +701,9 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
         toast.set(None);
         spawn_local(async move {
             match api::move_messages(m.from.account.clone(), m.to.clone(), m.ids.clone(), m.from.folder.clone()).await {
-                Ok(()) => {
+                Ok(back) => {
                     if place.get_untracked() == m.from {
-                        selected.set(m.ids.first().map(|id| Sel { account: m.from.account.clone(), folder: m.from.folder.clone(), id: id.clone() }));
+                        selected.set(back.first().map(|id| Sel { account: m.from.account.clone(), folder: m.from.folder.clone(), id: id.clone() }));
                     }
                     show(t("Moved back").into(), None);
                     refresh();
