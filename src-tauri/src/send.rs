@@ -1,6 +1,9 @@
 //! Writing mail: new messages, replies and forwards start as a [`Draft`],
 //! drafts are kept in Drafts while you type, and sending goes over SMTP with
-//! a copy in Sent. Bodies are plain text; attachments are files on disk.
+//! a copy in Sent. You write plain text; attachments are files on disk.
+//! A reply to (or forward of) an HTML message also goes out as HTML, with
+//! the original's formatting and pictures kept inside the quote, as long as
+//! the quote is left as it was put in.
 
 use std::{
     collections::HashSet,
@@ -13,10 +16,13 @@ use std::{
 use lettre::{
     Address, Message, SmtpTransport, Transport,
     address::Envelope,
-    message::{Attachment, Mailbox, Mailboxes, MultiPart, SinglePart, header::ContentType},
+    message::{
+        Attachment, Mailbox, Mailboxes, MultiPart, SinglePart,
+        header::{ContentType, HeaderName, HeaderValue},
+    },
     transport::smtp::authentication::Credentials,
 };
-use mail_parser::MessageParser;
+use mail_parser::{MessageParser, MimeHeaders, PartType};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -27,6 +33,8 @@ use crate::{
 /// Servers commonly refuse more than 25 MB; base64 makes files a third bigger.
 const MAX_ATTACHMENTS: u64 = 18 * 1024 * 1024;
 static MADE: AtomicU64 = AtomicU64::new(0);
+/// Kept in a draft's own copy, so carrying on with it still knows what it answers.
+const ORIGIN_HEADER: &str = "X-Glassmail-Origin";
 
 #[derive(Serialize, Deserialize, Clone, Default, Debug)]
 pub struct Draft {
@@ -94,8 +102,6 @@ pub fn answer(account: &str, folder: &str, id: &str, mode: Mode) -> Result<Draft
     let own: HashSet<String> = config.accounts.iter().map(|a| a.address.to_lowercase()).collect();
     let original = Original::read(&msg);
     let mut draft = Draft { account: me.address.clone(), ..Draft::default() };
-    let attribution = format!("On {}, {} wrote:", original.date, original.from);
-    let quote = quoted(&original.text);
     let sig = signature(&config);
     match mode {
         Mode::Reply | Mode::ReplyAll => {
@@ -112,23 +118,12 @@ pub fn answer(account: &str, folder: &str, id: &str, mode: Mode) -> Result<Draft
             draft.in_reply_to = original.message_id.clone();
             draft.references = original.references.clone();
             draft.references.extend(original.message_id.clone());
-            draft.body = format!("\n{sig}\n{attribution}\n{quote}");
+            draft.body = format!("\n{sig}\n{}", reply_block(&original));
             draft.origin = Some(Origin { folder: folder.into(), id: id.into(), flag: "R".into() });
         }
         Mode::Forward => {
             draft.subject = prefixed("Fwd:", &original.subject);
-            let header = [
-                ("From", original.from.clone()),
-                ("Date", original.date.clone()),
-                ("Subject", original.subject.clone()),
-                ("To", join(original.to.clone())),
-            ]
-            .iter()
-            .filter(|(_, v)| !v.is_empty())
-            .map(|(k, v)| format!("{k}: {v}"))
-            .collect::<Vec<_>>()
-            .join("\n");
-            draft.body = format!("\n{sig}\n---------- Forwarded message ----------\n{header}\n\n{}", original.text.trim_end());
+            draft.body = format!("\n{sig}\n{}", forward_block(&original));
             draft.attachments = extract_attachments(&msg)?;
             draft.origin = Some(Origin { folder: folder.into(), id: id.into(), flag: "P".into() });
         }
@@ -160,15 +155,29 @@ pub fn resume(account: &str, id: &str) -> Result<Draft, String> {
         references,
         attachments: extract_attachments(&msg)?,
         saved: Some(id.to_string()),
-        origin: None,
+        origin: msg.header_raw(ORIGIN_HEADER).and_then(Origin::read),
     })
+}
+
+impl Origin {
+    /// `R <id> <folder>`, as kept in a draft.
+    fn write(&self) -> String {
+        format!("{} {} {}", self.flag, self.id, self.folder)
+    }
+
+    fn read(text: &str) -> Option<Origin> {
+        let mut parts = text.trim().splitn(3, ' ');
+        let (flag, id, folder) = (parts.next()?, parts.next()?, parts.next()?);
+        ["R", "P"].contains(&flag).then(|| Origin { flag: flag.into(), id: id.into(), folder: folder.into() })
+    }
 }
 
 /// Keeps the draft in Drafts (replacing its last copy) and returns its new id.
 pub fn save(draft: &Draft) -> Result<String, String> {
     let config = config::get()?;
     let me = sender(&config, &draft.account)?;
-    let message = build(draft, me, true, &message_id(&me.address), SystemTime::now())?;
+    let quote = html_quote(draft);
+    let message = build(draft, me, Kind::Draft, &message_id(&me.address), SystemTime::now(), quote.as_ref())?;
     let id = maildir::add(&draft.account, "Drafts", &unix_newlines(&message.formatted()), "DS")?;
     if let Some(old) = &draft.saved {
         let _ = maildir::remove_draft(&draft.account, old);
@@ -189,8 +198,9 @@ pub fn send(draft: &Draft) -> Result<(), String> {
         return Err("Add someone to send it to".into());
     }
     let (id, date) = (message_id(&me.address), SystemTime::now());
-    let message = build(draft, me, false, &id, date)?;
-    let record = build(draft, me, true, &id, date)?;
+    let quote = html_quote(draft);
+    let message = build(draft, me, Kind::Send, &id, date, quote.as_ref())?;
+    let record = build(draft, me, Kind::Sent, &id, date, quote.as_ref())?;
     let password = secrets::password(&me.address)?;
     transport(me, &password)?.send(&message).map_err(|e| smtp_error(me, e))?;
     maildir::add(&draft.account, "Sent", &unix_newlines(&record.formatted()), "S")?;
@@ -249,9 +259,21 @@ fn signature(config: &Config) -> String {
     if sig.is_empty() { String::new() } else { format!("\n-- \n{sig}\n") }
 }
 
-/// The message as it goes out. `record`: the copy for Sent or Drafts, which
-/// keeps Bcc and may have nobody to send to yet.
-fn build(draft: &Draft, me: &Account, record: bool, id: &str, date: SystemTime) -> Result<Message, String> {
+/// Which copy of a message `build` makes.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    /// What the server gets.
+    Send,
+    /// The copy in Sent: keeps Bcc.
+    Sent,
+    /// The copy in Drafts: keeps Bcc, may have nobody to send to yet, and
+    /// remembers the message it answers.
+    Draft,
+}
+
+/// The message as it goes out, or as it's kept (see [`Kind`]).
+fn build(draft: &Draft, me: &Account, kind: Kind, id: &str, date: SystemTime, quote: Option<&HtmlQuote>) -> Result<Message, String> {
+    let record = kind != Kind::Send;
     let address: Address = me.address.parse().map_err(|_| format!("“{}” isn't an email address", me.address))?;
     let from = Mailbox::new(Some(me.name.trim().to_string()).filter(|n| !n.is_empty()), address.clone());
     let mut b = Message::builder()
@@ -279,17 +301,30 @@ fn build(draft: &Draft, me: &Account, record: bool, id: &str, date: SystemTime) 
     if !draft.references.is_empty() {
         b = b.references(draft.references.iter().map(|r| format!("<{r}>")).collect::<Vec<_>>().join(" "));
     }
+    if kind == Kind::Draft
+        && let Some(origin) = &draft.origin
+    {
+        b = b.raw_header(HeaderValue::new(HeaderName::new_from_ascii_str(ORIGIN_HEADER), origin.write()));
+    }
     if record {
         b = b.keep_bcc();
         // A draft may have nobody to send to yet; the envelope isn't used.
         b = b.envelope(Envelope::new(Some(address.clone()), if recipients.is_empty() { vec![address] } else { recipients }).map_err(|e| e.to_string())?);
     }
     let text = SinglePart::plain(draft.body.clone());
+    let html = quote.and_then(|q| q.around(&draft.body));
     if draft.attachments.is_empty() {
-        return b.singlepart(text).map_err(|e| e.to_string());
+        return match html {
+            Some(html) => b.multipart(html.with_plain(text)),
+            None => b.singlepart(text),
+        }
+        .map_err(|e| e.to_string());
     }
     let mut total = 0;
-    let mut parts = MultiPart::mixed().singlepart(text);
+    let mut parts = match html {
+        Some(html) => MultiPart::mixed().multipart(html.with_plain(text)),
+        None => MultiPart::mixed().singlepart(text),
+    };
     for path in &draft.attachments {
         let path = Path::new(path);
         let bytes = fs::read(path).map_err(|e| format!("Can't attach {}: {e}", path.display()))?;
@@ -303,6 +338,159 @@ fn build(draft: &Draft, me: &Account, record: bool, id: &str, date: SystemTime) 
         return Err(format!("The attachments come to {} MB; most servers take about 18 MB at most", total / (1024 * 1024)));
     }
     b.multipart(parts).map_err(|e| e.to_string())
+}
+
+/// What a reply puts under your text: who wrote, then their words quoted.
+fn reply_block(o: &Original) -> String {
+    format!("On {}, {} wrote:\n{}", o.date, o.from, quoted(&o.text))
+}
+
+/// The forwarded message's headline, under the usual line.
+fn forward_head(o: &Original) -> String {
+    let header = [("From", o.from.clone()), ("Date", o.date.clone()), ("Subject", o.subject.clone()), ("To", join(o.to.clone()))]
+        .iter()
+        .filter(|(_, v)| !v.is_empty())
+        .map(|(k, v)| format!("{k}: {v}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!("---------- Forwarded message ----------\n{header}")
+}
+
+fn forward_block(o: &Original) -> String {
+    format!("{}\n\n{}", forward_head(o), o.text.trim_end())
+}
+
+/// The quote of an HTML message, to send as HTML: `plain` is the quote as it
+/// stands in the text (found there unchanged, it's swapped for `html`).
+struct HtmlQuote {
+    plain: String,
+    html: String,
+    /// `<style>` from the original's head, so its formatting holds.
+    styles: String,
+    /// Pictures the original carries (`cid:` links), as (Content-ID, bytes, type).
+    inline: Vec<(String, Vec<u8>, String)>,
+}
+
+/// How your own words look in the HTML: as glassmail shows plain text.
+const TEXT: &str = "font-family:sans-serif;font-size:14px;line-height:1.5";
+
+/// A finished HTML body and its pictures.
+struct HtmlBody {
+    html: String,
+    inline: Vec<(String, Vec<u8>, String)>,
+}
+
+impl HtmlQuote {
+    /// The whole message as HTML, if the quote is still there as it was put in.
+    fn around(&self, body: &str) -> Option<HtmlBody> {
+        let at = body.find(&self.plain)?;
+        let (before, after) = (&body[..at], &body[at + self.plain.len()..]);
+        let html = format!(
+            "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\">{}</head><body>\n<div style=\"{TEXT}\">{}</div>\n<br>\n{}\n<div style=\"{TEXT}\">{}</div>\n</body></html>\n",
+            self.styles,
+            escape(before.trim_end_matches('\n')),
+            self.html,
+            escape(after.trim_start_matches('\n')),
+        );
+        Some(HtmlBody { html, inline: self.inline.clone() })
+    }
+}
+
+impl HtmlBody {
+    /// multipart/alternative with the plain text, the HTML (with its pictures) last.
+    fn with_plain(self, text: SinglePart) -> MultiPart {
+        let html = SinglePart::html(self.html);
+        if self.inline.is_empty() {
+            return MultiPart::alternative().singlepart(text).singlepart(html);
+        }
+        let mut related = MultiPart::related().singlepart(html);
+        for (cid, bytes, mime) in self.inline {
+            let kind = ContentType::parse(&mime).unwrap_or(ContentType::TEXT_PLAIN);
+            related = related.singlepart(Attachment::new_inline(cid).body(bytes, kind));
+        }
+        MultiPart::alternative().singlepart(text).multipart(related)
+    }
+}
+
+/// The HTML quote for a reply or forward of an HTML message, read from the
+/// message it answers (None for plain mail, or when it's gone).
+fn html_quote(draft: &Draft) -> Option<HtmlQuote> {
+    let origin = draft.origin.as_ref()?;
+    let raw = maildir::raw(&draft.account, &origin.folder, &origin.id).ok()?;
+    let msg = MessageParser::default().parse(&raw)?;
+    quote_of(&msg, &origin.flag)
+}
+
+fn quote_of(msg: &mail_parser::Message, flag: &str) -> Option<HtmlQuote> {
+    let html = msg.html_part(0).and_then(|p| match &p.body {
+        PartType::Html(h) => Some(h.to_string()),
+        _ => None,
+    })?;
+    let original = Original::read(msg);
+    let (inner, styles) = html_inside(&html);
+    let (plain, html) = if flag == "P" {
+        let head = forward_head(&original).lines().map(escape).collect::<Vec<_>>().join("<br>\n");
+        (forward_block(&original), format!("<div>{head}</div>\n<br>\n<div>{inner}</div>"))
+    } else {
+        let line = format!("On {}, {} wrote:", original.date, original.from);
+        let html = format!(
+            "<div>{}</div>\n<blockquote type=\"cite\" style=\"margin:0 0 0 .8ex;border-left:2px solid #ccc;padding-left:1ex\">{inner}</blockquote>",
+            escape(&line)
+        );
+        (reply_block(&original), html)
+    };
+    let inline = msg
+        .attachments()
+        .filter_map(|part| {
+            let cid = part.content_id()?.trim_matches(['<', '>']).to_string();
+            let ct = part.content_type()?;
+            let mime = format!("{}/{}", ct.ctype(), ct.subtype().unwrap_or("octet-stream"));
+            (!cid.is_empty() && inner.contains(&format!("cid:{cid}"))).then(|| (cid, part.contents().to_vec(), mime))
+        })
+        .collect();
+    Some(HtmlQuote { plain, html, styles, inline })
+}
+
+/// What's inside `<body>` (scripts taken out), and the `<style>` blocks of the head.
+fn html_inside(html: &str) -> (String, String) {
+    let lower = html.to_ascii_lowercase();
+    let body = match (lower.find("<body"), lower.rfind("</body")) {
+        (Some(open), Some(close)) if open < close => {
+            let start = lower[open..].find('>').map_or(open, |i| open + i + 1);
+            &html[start.min(close)..close]
+        }
+        _ => html,
+    };
+    let mut styles = String::new();
+    let head_end = lower.find("<body").unwrap_or(0);
+    let mut at = 0;
+    while let Some(open) = lower[at..head_end].find("<style").map(|i| at + i) {
+        let Some(close) = lower[open..].find("</style>").map(|i| open + i + 8) else { break };
+        styles.push_str(&html[open..close]);
+        at = close;
+    }
+    (strip_scripts(body), styles)
+}
+
+fn strip_scripts(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    loop {
+        let lower = rest.to_ascii_lowercase();
+        let Some(open) = lower.find("<script") else { break };
+        out.push_str(&rest[..open]);
+        rest = match lower[open..].find("</script>") {
+            Some(i) => &rest[open + i + 9..],
+            None => "",
+        };
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Text as HTML: `<`, `>`, `&` and quotes escaped, line breaks kept.
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\n', "<br>\n")
 }
 
 /// `a@b.c, Ann <ann@d.e>`: a comma-separated list typed into To, Cc or Bcc.
@@ -514,8 +702,8 @@ username = "me@example.com""#)
             attachments: vec![file.to_string_lossy().into_owned()],
             ..Draft::default()
         };
-        let sent = String::from_utf8(build(&draft, &me, false, "<id@example.com>", SystemTime::now()).unwrap().formatted()).unwrap();
-        let kept = String::from_utf8(build(&draft, &me, true, "<id@example.com>", SystemTime::now()).unwrap().formatted()).unwrap();
+        let sent = String::from_utf8(build(&draft, &me, Kind::Send, "<id@example.com>", SystemTime::now(), None).unwrap().formatted()).unwrap();
+        let kept = String::from_utf8(build(&draft, &me, Kind::Sent, "<id@example.com>", SystemTime::now(), None).unwrap().formatted()).unwrap();
         assert!(sent.contains("In-Reply-To: <b@x.org>"));
         assert!(sent.contains("References: <a@x.org> <b@x.org>"));
         assert!(sent.contains("From: Me <me@example.com>"));
@@ -524,8 +712,39 @@ username = "me@example.com""#)
         assert!(sent.contains("filename=\"glassmail-attach-"));
         // An unfinished draft without recipients can still be kept.
         let empty = Draft { account: me.address.clone(), ..Draft::default() };
-        assert!(build(&empty, &me, true, "<x@example.com>", SystemTime::now()).is_ok());
+        assert!(build(&empty, &me, Kind::Draft, "<x@example.com>", SystemTime::now(), None).is_ok());
         fs::remove_file(file).unwrap();
+    }
+
+    /// A reply to HTML mail keeps the original's HTML in the quote, and falls
+    /// back to plain text once the quote is changed.
+    #[test]
+    fn replies_to_html_as_html() {
+        let me = account();
+        let raw = "From: Ann <ann@x.org>\nTo: me@example.com\nSubject: Plans\nMessage-ID: <b@x.org>\nDate: Mon, 12 Oct 2026 10:00:00 +0000\nMIME-Version: 1.0\nContent-Type: multipart/alternative; boundary=\"z\"\n\n--z\nContent-Type: text/plain\n\nFriday?\n--z\nContent-Type: text/html\n\n<html><head><style>p{color:red}</style><script>x()</script></head><body><p><b>Friday</b>?</p><script>y()</script></body></html>\n--z--\n";
+        let msg = MessageParser::default().parse(raw.as_bytes()).unwrap();
+        let quote = quote_of(&msg, "R").unwrap();
+        assert!(quote.plain.ends_with("wrote:\n> Friday?"));
+        assert_eq!(quote.styles, "<style>p{color:red}</style>");
+        assert!(quote.html.contains("<blockquote type=\"cite\"") && quote.html.contains("<p><b>Friday</b>?</p>") && !quote.html.contains("y()"));
+        let draft = Draft {
+            account: me.address.clone(),
+            to: "ann@x.org".into(),
+            subject: "Re: Plans".into(),
+            body: format!("Yes <3\n\n{}", quote.plain),
+            origin: Some(Origin { folder: "Inbox".into(), id: "1.a".into(), flag: "R".into() }),
+            ..Draft::default()
+        };
+        let sent = String::from_utf8(build(&draft, &me, Kind::Send, "<i@example.com>", SystemTime::now(), Some(&quote)).unwrap().formatted()).unwrap();
+        assert!(sent.contains("multipart/alternative") && sent.contains("text/html") && sent.contains("Yes &lt;3"));
+        assert!(!sent.contains(ORIGIN_HEADER));
+        let kept = String::from_utf8(build(&draft, &me, Kind::Draft, "<i@example.com>", SystemTime::now(), Some(&quote)).unwrap().formatted()).unwrap();
+        assert!(kept.contains("X-Glassmail-Origin: R 1.a Inbox"));
+        let back = MessageParser::default().parse(kept.as_bytes()).unwrap();
+        assert_eq!(back.header_raw(ORIGIN_HEADER).and_then(Origin::read).map(|o| o.write()), Some("R 1.a Inbox".into()));
+        let changed = Draft { body: "Yes\n> Friday? (cut)".into(), ..draft };
+        let plain = String::from_utf8(build(&changed, &me, Kind::Send, "<i@example.com>", SystemTime::now(), Some(&quote)).unwrap().formatted()).unwrap();
+        assert!(!plain.contains("text/html"));
     }
 
     /// The SMTP conversation with a stand-in server on this machine.
@@ -572,7 +791,7 @@ username = "me@example.com""#)
         });
         let me = account();
         let draft = Draft { to: "ann@x.org".into(), bcc: "bob@y.org".into(), subject: "Hello".into(), body: "Hi Ann".into(), ..Draft::default() };
-        let message = build(&draft, &me, false, "<t@example.com>", SystemTime::now()).unwrap();
+        let message = build(&draft, &me, Kind::Send, "<t@example.com>", SystemTime::now(), None).unwrap();
         let transport = SmtpTransport::builder_dangerous("127.0.0.1").port(port).build();
         transport.send(&message).unwrap();
         let (data, rcpt) = server.join().unwrap();
