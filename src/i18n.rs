@@ -171,9 +171,22 @@ pub fn said(text: &str) -> String {
             return pl.to_string();
         }
     }
+    if let Some(who) = text.strip_prefix("No password for ").and_then(|r| r.strip_suffix(" in the keyring")) {
+        return format!("Brak hasła do {who} w pęku kluczy");
+    }
     for (en, pl) in SAID_START {
         if let Some(rest) = text.strip_prefix(en) {
             return format!("{pl}{rest}");
+        }
+    }
+    // With several accounts a message starts with the address: "you@x.org: No password…".
+    if let Some((who, rest)) = text.split_once(": ")
+        && who.contains('@')
+        && !who.contains(' ')
+    {
+        let inner = said(rest);
+        if inner != rest {
+            return format!("{who}: {inner}");
         }
     }
     text.to_string()
@@ -196,7 +209,6 @@ const SAID: &[(&str, &str)] = &[
 const SAID_START: &[(&str, &str)] = &[
     ("Enter the password for ", "Wpisz hasło do "),
     ("Sending failed: ", "Wysyłanie się nie udało: "),
-    ("No password for ", "Brak hasła do "),
     ("Check the addresses: ", "Sprawdź adresy: "),
     ("Can't attach ", "Nie da się załączyć "),
     ("Can't use ", "Nie da się użyć "),
