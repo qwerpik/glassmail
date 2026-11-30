@@ -20,6 +20,7 @@ body { overflow: hidden; user-select: none; }
   .is-phone-reading .gm-list-pane, .is-phone-composing .gm-list-pane { display: none; }
   .is-phone-composing .gm-pane > :not(.gm-compose) { visibility: hidden; }
   .gm-phone-only { display: inline-flex; }
+  .gm-phone-only.gm-icon-btn { justify-content: center; }
 
   .gm-sidebar { display: none; }
   .is-phone-drawer .gm-sidebar {
@@ -83,7 +84,7 @@ body { overflow: hidden; user-select: none; }
   .gm-wordmark { font-size: clamp(42px, 13vw, 64px); line-height: 1.08; }
   .gm-sheet, .gm-picker, .gm-confirm { width: calc(100vw - 24px); max-height: calc(100dvh - 24px); }
   .gm-card__actions { flex-wrap: wrap; }
-  .gm-toast { max-width: calc(100vw - 24px); box-sizing: border-box; }
+  .gm-toast { left: 12px; right: 12px; bottom: 88px; width: fit-content; max-width: calc(100vw - 24px); margin-inline: auto; }
 
   :is(.gm-icon-btn, .gm-actions button, .gm-attachment__save) { min-width: 48px; min-height: 48px; }
   :is(.gm-btn, .gm-chip, .gm-link, .gm-attachment, .gm-check, .gm-tabs button,
