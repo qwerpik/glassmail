@@ -511,7 +511,9 @@ fn checker(app: AppHandle, wake: mpsc::Receiver<()>) {
             .iter()
             .filter(|a| forced || last.get(&a.address).is_none_or(|t| t.elapsed() >= Duration::from_secs(u64::from(a.check_minutes.max(1)) * 60)))
             .collect();
-        if !due.is_empty() && std::env::var_os("GLASSMAIL_MAILDIR").is_none() {
+        // GLASSMAIL_MAILDIR reads a Maildir as it is; GLASSMAIL_OFFLINE never fetches (demos, tests).
+        let offline = std::env::var_os("GLASSMAIL_MAILDIR").is_some() || std::env::var_os("GLASSMAIL_OFFLINE").is_some();
+        if !due.is_empty() && !offline {
             publish(&app, MailStatus::Checking);
             let (mut new, mut errors) = (Vec::new(), Vec::new());
             for account in due {

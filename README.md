@@ -4,6 +4,15 @@ A mail client in Material 3 Expressive. Written in Rust: [Tauri 2](https://tauri
 
 **Status: v0.6.** glassmail fetches your mail itself, over POP3 or IMAP (Gmail works with an app password), into its own Maildir, with the password in the system keyring, for as many accounts as you like. It writes and sends too: new messages, replies and forwards with quoting, drafts kept while you type, attachments from the picker or dropped on the window, a signature, and a copy of everything sent in Sent. Replies are grouped into conversations, and search goes through the whole text with filters like `from:` and `has:attachment`. The first run takes over an account Evolution already has or sets up a new one, copies your old mail from Evolution and Thunderbird without duplicates, and ends with a short tour. Every shortcut can be changed in Settings (`,`). What's next: see [ROADMAP.md](ROADMAP.md).
 
+![glassmail in the dark look, a conversation open](design/screenshots/en-dark-conversation.png)
+
+| | |
+|---|---|
+| ![All inboxes: two accounts together](design/screenshots/en-dark-unified.png) | ![An HTML newsletter in the light look](design/screenshots/en-light-newsletter.png) |
+| ![The same conversation in Polish](design/screenshots/pl-light-conversation.png) | |
+
+The mail in these pictures is made up (`design/demo-mail.py`).
+
 ## Material 3 Expressive, in your theme's colours
 
 glassmail goes all in on [Material 3 Expressive](https://m3.material.io): heavy, wide, round headlines (Google Sans Flex), every folder and sender in a colour and shape of its own, the open message wearing its sender's colour like a cover, filter chips for unread, flagged and attachments, a vivid floating toolbar with Reply beside it, a navigation rail that folds to icons in narrower windows, shapes that morph and turn, a wavy progress line while mail is checked, and spring motion (reduced when the system asks).
@@ -50,7 +59,7 @@ glassmail speaks English and Polish: Settings (`,`), Look, Language follows the 
 
 HTML mail is shown in a sandboxed frame without scripts. Pictures sent inside a message show; pictures from the internet stay blocked until you allow them for the message or the sender.
 
-For development, `GLASSMAIL_MAILDIR=/path` reads a Maildir as it is (no setup, no fetching), and `GLASSMAIL_CONFIG_DIR` / `GLASSMAIL_DATA_DIR` move the settings and the store.
+For development, `GLASSMAIL_MAILDIR=/path` reads a Maildir as it is (no setup, no fetching), `GLASSMAIL_CONFIG_DIR` / `GLASSMAIL_DATA_DIR` move the settings and the store, and `GLASSMAIL_OFFLINE=1` never checks for mail. `design/demo-mail.py OUT [en|pl]` writes a made-up mailbox with two accounts for screenshots.
 
 ## Develop
 
