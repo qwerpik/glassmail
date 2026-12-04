@@ -1,0 +1,23 @@
+pkgbase = origami-mail-bin
+	pkgdesc = Mail app in Material 3 Expressive: several accounts, IMAP sync, encrypted mail (OpenPGP), no ads, no tracking
+	pkgver = 0.8.0
+	pkgrel = 1
+	url = https://github.com/qwerpik/origami
+	arch = x86_64
+	license = AGPL-3.0-only
+	license = OFL-1.1
+	depends = webkit2gtk-4.1
+	depends = gtk3
+	depends = libsecret
+	depends = dbus
+	depends = hicolor-icon-theme
+	provides = origami-mail=0.8.0
+	conflicts = origami-mail
+	conflicts = origami-mail-git
+	noextract = Origami_0.8.0_amd64.deb
+	options = !strip
+	options = !debug
+	source = https://github.com/qwerpik/origami/releases/download/v0.8.0/Origami_0.8.0_amd64.deb
+	sha256sums = 8a075d6e6d81fb0044e0b2af3cbe1de8f16d6cbffdd352c419701ed8dc462f1d
+
+pkgname = origami-mail-bin

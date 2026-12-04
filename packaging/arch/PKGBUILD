@@ -1,16 +1,16 @@
 # Builds origami from its git repository.
 # makepkg -si in this folder installs it like any other Arch package.
-pkgname=origami-git
+pkgname=origami-mail-git
 pkgver=0.7.0
 pkgrel=1
 pkgdesc="A mail client in Material 3 Expressive (POP3, IMAP, SMTP, Maildir)"
 arch=('x86_64')
 url="https://github.com/qwerpik/origami"
-license=('custom')
+license=('AGPL-3.0-only' 'OFL-1.1')
 depends=('webkit2gtk-4.1' 'gtk3' 'libsecret' 'dbus' 'hicolor-icon-theme')
 makedepends=('git' 'rustup' 'npm' 'trunk' 'librsvg')
-provides=('origami')
-conflicts=('origami')
+provides=('origami-mail')
+conflicts=('origami-mail' 'origami-mail-bin')
 source=("origami::git+https://github.com/qwerpik/origami.git")
 sha256sums=('SKIP')
 options=('!lto')

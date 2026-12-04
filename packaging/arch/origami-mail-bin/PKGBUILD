@@ -1,0 +1,24 @@
+# Maintainer: qwerpik
+# Origami from the published release's Debian package: nothing to compile.
+pkgname=origami-mail-bin
+pkgver=0.8.0
+pkgrel=1
+pkgdesc="Mail app in Material 3 Expressive: several accounts, IMAP sync, encrypted mail (OpenPGP), no ads, no tracking"
+arch=('x86_64')
+url="https://github.com/qwerpik/origami"
+license=('AGPL-3.0-only' 'OFL-1.1')
+depends=('webkit2gtk-4.1' 'gtk3' 'libsecret' 'dbus' 'hicolor-icon-theme')
+provides=("origami-mail=$pkgver")
+conflicts=('origami-mail' 'origami-mail-git')
+options=('!strip' '!debug')
+_asset="Origami_${pkgver}_amd64.deb"
+source=("$url/releases/download/v$pkgver/$_asset")
+noextract=("$_asset")
+sha256sums=('8a075d6e6d81fb0044e0b2af3cbe1de8f16d6cbffdd352c419701ed8dc462f1d')
+
+package() {
+  bsdtar -xOf "$srcdir/$_asset" data.tar.gz | bsdtar -xf - -C "$pkgdir" usr
+  install -Dm644 "$pkgdir/usr/share/doc/origami/OFL-GoogleSansFlex.txt" \
+    "$pkgdir/usr/share/licenses/$pkgname/OFL-GoogleSansFlex.txt"
+  rm -r "$pkgdir/usr/share/doc"
+}
