@@ -1,16 +1,23 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 (5 December 2026)
+
+The first public release.
 
 **glassmail is now called Origami.** The old name came from the liquid-glass look the app no longer has. On first start Origami moves the old settings and mail folders (`~/.config/glassmail`, `~/.local/share/glassmail`) to `origami`, finds the saved password under either name, and still reads drafts saved before. `glassmail-update` now runs `origami-update`.
 
 ### New
 
+- **Setup with just an email and a password.** Origami finds the servers itself (a list of common providers, Thunderbird's provider database, the provider's own settings, DNS) and checks both receiving and sending before it saves. Gmail and others that need an app password say so, with the link.
+- **Simple Settings.** Accounts, look, language, signature and one encryption switch. Everything else is one switch away, under Show advanced settings.
+- **IMAP keeps the server in step.** Reading, stars, moves and deletes in Origami change the mail on the server, and changes made elsewhere show up here. Offline changes wait and go out later. A message deleted on the server only moves to Trash here.
 - **Encrypted mail (OpenPGP).** Make a key for an account or import yours in Settings, Encryption. Origami learns people's keys from their mail (Autocrypt) or a file, opens mail encrypted to you, checks signatures, and sends encrypted and signed mail when everyone it goes to has a key. Tested against GnuPG in both directions.
+- **New mail on Android while the app is closed.** A check at least every 15 minutes when online, with a notification. It can be turned off.
+- **Android's top and bottom bars follow the app's light or dark look.**
 
 ## 0.7.0 (4 December 2026)
 
-The first public release.
+Built but never published on its own; everything here ships in 0.8.0.
 
 ### New
 

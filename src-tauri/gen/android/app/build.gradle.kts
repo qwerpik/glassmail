@@ -46,8 +46,8 @@ android {
         applicationId = "io.github.qwerpik.origami"
         minSdk = 24
         targetSdk = 36
-        versionCode = tauriProperties.getProperty("tauri.android.versionCode", "7000").toInt()
-        versionName = tauriProperties.getProperty("tauri.android.versionName", "0.7.0")
+        versionCode = tauriProperties.getProperty("tauri.android.versionCode", "8000").toInt()
+        versionName = tauriProperties.getProperty("tauri.android.versionName", "0.8.0")
     }
     signingConfigs {
         if (signing != null) {
