@@ -293,7 +293,22 @@ pub fn SettingsSheet(
                 </label>
             })}
             {move || (!pop()).then(|| view! {
-                <p class="gm-note">{t("IMAP copies Inbox, Sent, Drafts and Junk here and leaves everything on the server. Gmail works with an app password.")}</p>
+                <label class="gm-check">
+                    <input
+                        type="checkbox"
+                        role="switch"
+                        prop:checked=move || draft.with(|d| d.accounts.get(at()).is_some_and(|a| a.sync_to_server))
+                        on:change=move |ev| {
+                            let checked = event_target_checked(&ev);
+                            draft.update(|d| {
+                                if let Some(a) = d.accounts.get_mut(at()) {
+                                    a.sync_to_server = checked;
+                                }
+                            });
+                        }
+                    />
+                    <span>{t("Keep the server in step: reading, flags, moves and deletes here change the mail on the server too")}</span>
+                </label>
             })}
             {move || probe.get().map(|r| match r {
                 Ok(m) => view! { <p class="gm-probe is-ok" role="status">{m}</p> }.into_any(),
@@ -550,6 +565,7 @@ fn blank() -> Account {
         security: Security::Tls,
         username: String::new(),
         keep_days: 14,
+        sync_to_server: true,
         check_minutes: 5,
         store: String::new(),
         smtp: Smtp::default(),

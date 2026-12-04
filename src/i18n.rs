@@ -206,6 +206,9 @@ const SAID: &[(&str, &str)] = &[
     ("Could not read this draft", "Nie da się odczytać tego szkicu"),
     ("Only web and mail links open from messages", "Z wiadomości otwierają się tylko linki do stron i adresy e-mail"),
     ("No Downloads folder", "Nie ma folderu Pobrane"),
+    ("IMAP: cannot expunge while another client has messages marked for deletion", "IMAP: inny program oznaczył wiadomości do usunięcia. Poczekaj na zakończenie usuwania."),
+    ("IMAP: could not read server response", "IMAP: nie udało się odczytać odpowiedzi serwera"),
+    ("IMAP: invalid mailbox or search name", "IMAP: nieprawidłowa nazwa folderu lub szukana fraza"),
 ];
 
 /// Backend messages that go on with a name or a reason.
@@ -220,6 +223,12 @@ const SAID_START: &[(&str, &str)] = &[
     ("Can't use ", "Nie da się użyć "),
     ("The search index can't be opened: ", "Nie da się otworzyć indeksu wyszukiwania: "),
     ("The search index can't be updated: ", "Nie da się odświeżyć indeksu wyszukiwania: "),
+    ("IMAP sync: ", "Synchronizacja IMAP: "),
+    ("IMAP: mailbox changed while checking mail: ", "IMAP: folder zmienił się podczas sprawdzania poczty: "),
+    ("IMAP: mailbox changed while moving a message: ", "IMAP: folder zmienił się podczas przenoszenia wiadomości: "),
+    ("IMAP: mailbox is read-only: ", "IMAP: folder jest tylko do odczytu: "),
+    ("IMAP: several copies of the moved message in ", "IMAP: kilka kopii przenoszonej wiadomości w folderze "),
+    ("IMAP: missing UIDVALIDITY for ", "IMAP: brak UIDVALIDITY dla folderu "),
     ("Unknown folder ", "Nieznany folder "),
 ];
 
@@ -367,8 +376,8 @@ fn pl(en: &str) -> Option<&'static str> {
         "14 days after fetching" => "14 dni po pobraniu",
         "30 days after fetching" => "30 dni po pobraniu",
         "Forever" => "Zawsze",
-        "IMAP copies Inbox, Sent, Drafts and Junk here and leaves everything on the server. Gmail works with an app password." => {
-            "IMAP kopiuje tu Odebrane, Wysłane, Szkice i Spam, a na serwerze zostawia wszystko. Gmail działa z hasłem do aplikacji."
+        "Keep the server in step: reading, flags, moves and deletes here change the mail on the server too" => {
+            "Synchronizuj z serwerem: odczyt, oznaczanie, przenoszenie i usuwanie wiadomości zmienia je też na serwerze"
         }
         "Check connection" => "Sprawdź połączenie",
         "Remove this account" => "Usuń to konto",
@@ -473,7 +482,7 @@ fn pl(en: &str) -> Option<&'static str> {
         }
         "Or forward your Gmail to another address and add that one here" => "Możesz też przekierować Gmaila na inny adres i dodać tutaj tamten",
         "POP3: download, then remove from the server after 14 days" => "POP3: pobiera, a po 14 dniach usuwa z serwera",
-        "IMAP: download a copy, keep everything on the server" => "IMAP: pobiera kopię, a wszystko zostaje na serwerze",
+        "IMAP: keep mail in sync" => "IMAP: synchronizuje pocztę",
         "Read a mail folder" => "Czytaj folder poczty",
         "glassmail reads a Maildir folder another app fills, without fetching mail itself. Messages you open are marked read there too." => {
             "glassmail czyta folder Maildir, który zapełnia inny program, i sam nie pobiera poczty. Otwarte wiadomości są tam też oznaczane jako przeczytane."

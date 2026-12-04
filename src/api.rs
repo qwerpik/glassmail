@@ -121,12 +121,18 @@ pub struct Account {
     pub security: Security,
     pub username: String,
     pub keep_days: u32,
+    #[serde(default = "sync_by_default")]
+    pub sync_to_server: bool,
     pub check_minutes: u32,
     /// Its mail folder in glassmail's data; set by the backend for new accounts.
     #[serde(default)]
     pub store: String,
     #[serde(default)]
     pub smtp: Smtp,
+}
+
+fn sync_by_default() -> bool {
+    true
 }
 
 /// The sending server; it uses the account's user name and password.
