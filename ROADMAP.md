@@ -118,7 +118,7 @@ The liquid-glass look is replaced (glass's own items under Design polish are dro
 
 - [x] Licence: AGPL-3.0-only, with the name and icon kept for the project (`TRADEMARKS.md`)
 - [x] CI: build, `clippy`, tests on every push (`.github/workflows/ci.yml`; runs once the repository is pushed)
-- [x] Packages: AUR (`origami-bin` recipe, and `packaging/arch` from git), Flatpak (manifest), AppImage, Debian and a Windows installer
+- [x] Packages: AUR (`origami-mail-bin` from releases, `origami-mail-git` from source), Flatpak (manifest), AppImage, Debian and a Windows installer
 - [x] Android release build for Google Play (`.aab`, API 36), signing from a key kept outside the repository
 - [x] Screenshots for the README, from a made-up mailbox (`design/demo-mail.py`), and the Play graphics
 - [ ] A short launch video

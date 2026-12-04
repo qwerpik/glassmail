@@ -74,7 +74,7 @@ Packages are under `target/release/bundle/` for native builds and `target/x86_64
 
 The v0.7.0 app ID moves WebView storage to a new directory on Linux and Windows. Desktop accounts and mail still use the Origami directories listed above. Android treats the new package as a separate app with its own mailbox, settings, and keys.
 
-The [source PKGBUILD](packaging/arch/PKGBUILD) builds from git. The [origami-bin recipe](packaging/arch/origami-bin/PKGBUILD) extracts the x86_64 Debian release asset. After publishing that asset, fill in its SHA-256 checksum, verify the URL, and regenerate `.SRCINFO` with `makepkg --printsrcinfo > .SRCINFO`.
+The [source PKGBUILD](packaging/arch/PKGBUILD) builds from git. The [origami-mail-bin recipe](packaging/arch/origami-mail-bin/PKGBUILD) extracts the x86_64 Debian release asset. For each release, update `pkgver` and the SHA-256 checksum, then regenerate `.SRCINFO` with `makepkg --printsrcinfo > .SRCINFO`.
 
 ## Flatpak
 
