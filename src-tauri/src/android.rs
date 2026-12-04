@@ -91,6 +91,18 @@ pub fn sync_background_check() {
     );
 }
 
+pub fn set_system_bars(top: &str, bottom: &str, dark_icons: bool) {
+    let Some(platform) = PLATFORM.get() else { return };
+    let _ = platform.run_mobile_plugin::<()>(
+        "setSystemBars",
+        serde_json::json!({
+            "top": top,
+            "bottom": bottom,
+            "darkIcons": dark_icons,
+        }),
+    );
+}
+
 fn read_password_jni(address: &str) -> Result<String, String> {
     let ctx = WORKER_CONTEXT
         .get()

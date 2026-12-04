@@ -208,6 +208,14 @@ fn set_webview_language(polish: bool) {
     config::set_webview_language(polish);
 }
 
+#[tauri::command]
+fn set_system_bars(top: String, bottom: String, dark_icons: bool) {
+    #[cfg(target_os = "android")]
+    android::set_system_bars(&top, &bottom, dark_icons);
+    #[cfg(not(target_os = "android"))]
+    let _ = (top, bottom, dark_icons);
+}
+
 /// Saves the settings window. New passwords go to the keyring, the rest to
 /// config.toml. A new account needs a password (unless the keyring has one)
 /// and gets its own mail folder.
@@ -792,6 +800,7 @@ pub fn run() {
             finish_setup,
             get_settings,
             set_webview_language,
+            set_system_bars,
             save_settings,
             trust_sender,
             move_messages,

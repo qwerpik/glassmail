@@ -2,6 +2,7 @@ package io.github.qwerpik.origami
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Base64
@@ -41,6 +42,13 @@ class PlatformPlugin(private val activity: Activity) : Plugin(activity) {
         var intervalMinutes: Long = 15
     }
 
+    @InvokeArg
+    class SystemBarsArgs {
+        lateinit var top: String
+        lateinit var bottom: String
+        var darkIcons: Boolean = false
+    }
+
     @Command
     fun storePassword(invoke: Invoke) {
         try {
@@ -71,6 +79,21 @@ class PlatformPlugin(private val activity: Activity) : Plugin(activity) {
             invoke.resolve()
         } catch (_: Exception) {
             invoke.reject("Couldn't schedule background mail check")
+        }
+    }
+
+    @Command
+    fun setSystemBars(invoke: Invoke) {
+        try {
+            val args = invoke.parseArgs(SystemBarsArgs::class.java)
+            val top = parseCssColor(args.top)
+            val bottom = parseCssColor(args.bottom)
+            activity.runOnUiThread {
+                (activity as? MainActivity)?.applySystemBars(top, bottom, args.darkIcons)
+            }
+            invoke.resolve()
+        } catch (_: Exception) {
+            invoke.reject("Couldn't update the system bars")
         }
     }
 
@@ -115,5 +138,26 @@ class PlatformPlugin(private val activity: Activity) : Plugin(activity) {
         } catch (_: Exception) {
             invoke.reject("Couldn't open the attachment. Save a copy to use another app.")
         }
+    }
+
+    private fun parseCssColor(raw: String): Int {
+        val text = raw.trim()
+        if (text.startsWith("#") && text.length == 4) {
+            val r = text[1]
+            val g = text[2]
+            val b = text[3]
+            return Color.parseColor("#$r$r$g$g$b$b")
+        }
+        if (text.startsWith("rgb(") || text.startsWith("rgba(")) {
+            val inner = text.substringAfter('(').substringBeforeLast(')').split(',')
+            if (inner.size == 3 || inner.size == 4) {
+                val r = inner[0].trim().toFloat().toInt().coerceIn(0, 255)
+                val g = inner[1].trim().toFloat().toInt().coerceIn(0, 255)
+                val b = inner[2].trim().toFloat().toInt().coerceIn(0, 255)
+                val a = if (inner.size == 4) (inner[3].trim().toFloat().coerceIn(0f, 1f) * 255f).toInt() else 255
+                return Color.argb(a, r, g, b)
+            }
+        }
+        return Color.parseColor(text)
     }
 }

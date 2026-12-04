@@ -14,7 +14,7 @@ use crate::keys::{self, Action};
 use crate::mobile::{self, Navigation, Pane};
 use crate::onboarding::Onboarding;
 use crate::settings::SettingsSheet;
-use crate::{icons, search, tour};
+use crate::{bars, icons, search, tour};
 
 /// How often to re-read the folders and pick up a changed desktop theme.
 const REFRESH: Duration = Duration::from_secs(60);
@@ -217,7 +217,9 @@ pub fn App() -> impl IntoView {
     let desktop = LocalResource::new(api::desktop);
     let setup = LocalResource::new(api::setup_state);
     let theme = RwSignal::new(Theme::Desktop);
-    let dark = RwSignal::new(prefers_dark());
+    let system_dark = bars::media_signal("(prefers-color-scheme: dark)");
+    let narrow = bars::media_signal("(width < 600px)");
+    let dark = RwSignal::new(system_dark.get_untracked());
     // Set when setup finishes in this window, so the mail view takes over.
     let set_up = RwSignal::new(false);
     let tour = RwSignal::new(None::<usize>);
@@ -246,7 +248,8 @@ pub fn App() -> impl IntoView {
         if d.is_some() && !shown.get_untracked() {
             shown.set(true);
         }
-        dark.set(apply_look(d.and_then(Result::ok).as_ref(), theme.get()));
+        let _ = narrow.get();
+        dark.set(apply_look(d.and_then(Result::ok).as_ref(), theme.get(), system_dark.get()));
     });
     set_interval(move || desktop.refetch(), REFRESH);
 
@@ -1885,11 +1888,11 @@ fn forget_old_picture_senders() {
 /// Puts the desktop theme's Material colours on the page, light or dark as
 /// the theme (or the system) is unless a fixed look was chosen. Returns whether
 /// the page is dark. Without the desktop's answer tokens.css's colours stay.
-fn apply_look(d: Option<&Desktop>, theme: Theme) -> bool {
+fn apply_look(d: Option<&Desktop>, theme: Theme, system_dark: bool) -> bool {
     let dark = match theme {
         Theme::Light => false,
         Theme::Dark => true,
-        Theme::Desktop => d.and_then(|d| d.mode.as_deref()).map_or_else(prefers_dark, |m| m != "light"),
+        Theme::Desktop => d.and_then(|d| d.mode.as_deref()).map_or(system_dark, |m| m != "light"),
     };
     let Some(root) = document().document_element().and_then(|e| e.dyn_into::<HtmlElement>().ok()) else {
         return dark;
@@ -1901,11 +1904,8 @@ fn apply_look(d: Option<&Desktop>, theme: Theme) -> bool {
             let _ = style.set_property(&format!("--{}", role.replace('_', "-")), value);
         }
     }
+    bars::sync(&root, dark);
     dark
-}
-
-fn prefers_dark() -> bool {
-    window().match_media("(prefers-color-scheme: dark)").ok().flatten().is_some_and(|m| m.matches())
 }
 
 /// Grows a mail frame to its content, so the whole reading pane scrolls as

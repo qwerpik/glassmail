@@ -606,6 +606,17 @@ pub async fn set_webview_language(polish: bool) {
     let _: Result<(), _> = call("set_webview_language", LanguageArgs { polish }).await;
 }
 
+pub async fn set_system_bars(top: String, bottom: String, dark_icons: bool) {
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct SystemBarArgs {
+        top: String,
+        bottom: String,
+        dark_icons: bool,
+    }
+    let _: Result<(), _> = call("set_system_bars", SystemBarArgs { top, bottom, dark_icons }).await;
+}
+
 /// `passwords`: by address, only the ones typed (new accounts need one).
 pub async fn save_settings(settings: Settings, passwords: HashMap<String, String>) -> Result<(), String> {
     call("save_settings", SaveArgs { settings: &settings, passwords: &passwords }).await
