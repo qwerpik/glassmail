@@ -97,7 +97,7 @@ async fn setup_state(app: AppHandle) -> Result<SetupState, String> {
     let _ = &app;
     blocking(move || {
         let config = config::get();
-        let configured = std::env::var_os("GLASSMAIL_MAILDIR").is_some()
+        let configured = crate::config::env("MAILDIR").is_some()
             || config.as_ref().is_ok_and(|c| !c.accounts.is_empty() || c.maildir.is_some());
         #[cfg(target_os = "android")]
         if config.as_ref().is_ok_and(|c| !c.accounts.is_empty()) {
@@ -694,7 +694,7 @@ fn checker(app: AppHandle, wake: mpsc::Receiver<CheckRequest>) {
             .filter(|a| forced || a.id.is_some_and(|id| requested.contains(&id)) || last.get(&a.id).is_none_or(|t| t.elapsed() >= Duration::from_secs(u64::from(a.check_minutes.max(1)) * 60)))
             .collect();
         // GLASSMAIL_MAILDIR reads a Maildir as it is; GLASSMAIL_OFFLINE never fetches (demos, tests).
-        let offline = std::env::var_os("GLASSMAIL_MAILDIR").is_some() || std::env::var_os("GLASSMAIL_OFFLINE").is_some();
+        let offline = crate::config::env("MAILDIR").is_some() || crate::config::env("OFFLINE").is_some();
         if !due.is_empty() && !offline
             && let Some(_guard) = fetch::try_lock_check()
         {

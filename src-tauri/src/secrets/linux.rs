@@ -5,8 +5,10 @@ use std::collections::HashMap;
 
 use secret_service::{EncryptionType, blocking::SecretService};
 
-fn attributes(address: &str) -> HashMap<&str, &str> {
-    HashMap::from([("application", "glassmail"), ("account", address)])
+use crate::config::{NAME, OLD_NAME};
+
+fn attributes<'a>(app: &'a str, address: &'a str) -> HashMap<&'a str, &'a str> {
+    HashMap::from([("application", app), ("account", address)])
 }
 
 pub fn store(address: &str, password: &str) -> Result<(), String> {
@@ -14,13 +16,20 @@ pub fn store(address: &str, password: &str) -> Result<(), String> {
     let collection = ss.get_default_collection().map_err(keyring_error)?;
     collection.ensure_unlocked().map_err(keyring_error)?;
     collection
-        .create_item(&format!("glassmail: {address}"), attributes(address), password.as_bytes(), true, "text/plain")
+        .create_item(&format!("Origami: {address}"), attributes(NAME, address), password.as_bytes(), true, "text/plain")
         .map_err(keyring_error)?;
     Ok(())
 }
 
+/// The password under the app's name, else under its old name (then kept
+/// under the new one too, so the old entry can go one day).
 pub fn password(address: &str) -> Result<String, String> {
-    find(attributes(address))?.ok_or_else(|| format!("No password for {address} in the keyring"))
+    if let Some(found) = find(attributes(NAME, address))? {
+        return Ok(found);
+    }
+    let found = find(attributes(OLD_NAME, address))?.ok_or_else(|| format!("No password for {address} in the keyring"))?;
+    let _ = store(address, &found);
+    Ok(found)
 }
 
 /// The password Evolution saved for one of its accounts (`e-source-uid`).

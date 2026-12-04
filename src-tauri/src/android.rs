@@ -153,7 +153,7 @@ fn background_check() -> (bool, Vec<String>) {
     };
     let polish = cfg.look.language.polish();
     let offline =
-        std::env::var_os("GLASSMAIL_MAILDIR").is_some() || std::env::var_os("GLASSMAIL_OFFLINE").is_some();
+        crate::config::env("MAILDIR").is_some() || crate::config::env("OFFLINE").is_some();
     if offline || !cfg.reading.background_check || cfg.accounts.is_empty() {
         return (polish, Vec::new());
     }

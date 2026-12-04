@@ -140,7 +140,7 @@ fn cache_file() -> PathBuf {
 /// else a Maildir chosen in setup, else Evolution's.
 pub fn sources() -> Vec<Source> {
     let one = |root: PathBuf| vec![Source { account: String::new(), root }];
-    if let Some(dir) = std::env::var_os("GLASSMAIL_MAILDIR") {
+    if let Some(dir) = crate::config::env("MAILDIR") {
         return one(PathBuf::from(dir));
     }
     match config::get() {
@@ -158,7 +158,7 @@ pub fn sources() -> Vec<Source> {
 /// The Maildir of an account; an empty address means the first one. With
 /// `GLASSMAIL_MAILDIR` set, that Maildir stands in for every account.
 pub fn root(account: &str) -> Result<PathBuf, String> {
-    if let Some(dir) = std::env::var_os("GLASSMAIL_MAILDIR") {
+    if let Some(dir) = crate::config::env("MAILDIR") {
         return Ok(PathBuf::from(dir));
     }
     let all = sources();

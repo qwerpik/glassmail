@@ -163,7 +163,7 @@ pub(crate) struct LocalChanges {
 
 impl LocalChanges {
     pub(crate) fn for_address(address: &str) -> Result<Option<Self>, String> {
-        if std::env::var_os("GLASSMAIL_MAILDIR").is_some() {
+        if crate::config::env("MAILDIR").is_some() {
             return Ok(None);
         }
         let config = config::get()?;

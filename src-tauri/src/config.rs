@@ -309,33 +309,64 @@ fn default_smtp_security() -> Security {
     Security::Tls
 }
 
+/// The app's name in folders, the keyring and environment variables.
+pub const NAME: &str = "origami";
+/// Its name before 0.8. Folders, keyring entries, environment variables and
+/// draft headers under this name are still read, and the folders move over.
+pub const OLD_NAME: &str = concat!("glass", "mail");
+
+/// `ORIGAMI_<name>`, or the old `GLASSMAIL_<name>`.
+pub fn env(name: &str) -> Option<std::ffi::OsString> {
+    std::env::var_os(format!("{}_{name}", NAME.to_uppercase())).or_else(|| std::env::var_os(format!("{}_{name}", OLD_NAME.to_uppercase())))
+}
+
+/// `base/origami`. Only once, the first time it's asked for: a `base/glassmail`
+/// from before the rename becomes it (renamed, so nothing is copied). If that
+/// can't be done the old folder stays in use, so nothing is ever lost.
+#[cfg(not(mobile))]
+fn own_folder(base: Option<PathBuf>) -> PathBuf {
+    let base = base.unwrap_or_default();
+    let new = base.join(NAME);
+    let old = base.join(OLD_NAME);
+    if new.exists() || !old.exists() {
+        return new;
+    }
+    match fs::rename(&old, &new) {
+        Ok(()) => new,
+        Err(_) => old,
+    }
+}
+
+#[cfg(not(mobile))]
+static CONFIG_HOME: LazyLock<PathBuf> = LazyLock::new(|| own_folder(dirs::config_dir()));
+#[cfg(not(mobile))]
+static DATA_HOME: LazyLock<PathBuf> = LazyLock::new(|| own_folder(dirs::data_dir()));
+#[cfg(not(mobile))]
+static CACHE_HOME: LazyLock<PathBuf> = LazyLock::new(|| own_folder(dirs::cache_dir().or_else(|| Some(std::env::temp_dir()))));
+
 pub fn config_dir() -> PathBuf {
-    std::env::var_os("GLASSMAIL_CONFIG_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            #[cfg(mobile)]
-            return APP_DIRS.get().expect("app directories initialized").config.clone();
-            #[cfg(not(mobile))]
-            dirs::config_dir().unwrap_or_default().join("glassmail")
-        })
+    env("CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| {
+        #[cfg(mobile)]
+        return APP_DIRS.get().expect("app directories initialized").config.clone();
+        #[cfg(not(mobile))]
+        CONFIG_HOME.clone()
+    })
 }
 
 pub fn data_dir() -> PathBuf {
-    std::env::var_os("GLASSMAIL_DATA_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            #[cfg(mobile)]
-            return APP_DIRS.get().expect("app directories initialized").data.clone();
-            #[cfg(not(mobile))]
-            dirs::data_dir().unwrap_or_default().join("glassmail")
-        })
+    env("DATA_DIR").map(PathBuf::from).unwrap_or_else(|| {
+        #[cfg(mobile)]
+        return APP_DIRS.get().expect("app directories initialized").data.clone();
+        #[cfg(not(mobile))]
+        DATA_HOME.clone()
+    })
 }
 
 pub fn cache_dir() -> PathBuf {
     #[cfg(mobile)]
     return APP_DIRS.get().expect("app directories initialized").cache.clone();
     #[cfg(not(mobile))]
-    dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("glassmail")
+    CACHE_HOME.clone()
 }
 
 /// Where an account's fetched and imported mail lives.
@@ -451,6 +482,25 @@ fn write(path: &Path, config: &Config) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    /// The folders from before the rename move over once, and are left alone
+    /// when the new one is already there.
+    #[test]
+    #[cfg(not(mobile))]
+    fn old_folders_move_to_the_new_name() {
+        let base = tempfile::tempdir().unwrap();
+        let old = base.path().join(OLD_NAME);
+        fs::create_dir_all(old.join("mail/cur")).unwrap();
+        fs::write(old.join("config.toml"), "x").unwrap();
+        let new = own_folder(Some(base.path().to_path_buf()));
+        assert_eq!(new, base.path().join(NAME));
+        assert_eq!(fs::read_to_string(new.join("config.toml")).unwrap(), "x");
+        assert!(new.join("mail/cur").is_dir() && !old.exists());
+        // Both there: the new one wins and the old one stays as it is.
+        fs::create_dir_all(&old).unwrap();
+        assert_eq!(own_folder(Some(base.path().to_path_buf())), new);
+        assert!(old.exists());
+    }
+
     use super::*;
 
     fn account(address: &str, store: &str) -> String {
