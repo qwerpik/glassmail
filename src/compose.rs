@@ -41,6 +41,7 @@ pub fn Compose(
         (None, None) => t("New message"),
     };
     let focus_body = !start.to.trim().is_empty();
+    let encrypt_choice = StoredValue::new(start.encrypt.then_some(true));
     let draft = RwSignal::new(start);
     let files = RwSignal::new(Vec::<FileInfo>::new());
     let copies = RwSignal::new(draft.with_untracked(|d| !d.cc.is_empty() || !d.bcc.is_empty()));
@@ -56,9 +57,8 @@ pub fn Compose(
     let to_box = NodeRef::<html::Input>::new();
     let body_box = NodeRef::<html::Textarea>::new();
     // OpenPGP: None until asked; Some(None) when the account has no key;
-    // Some(Some(addresses without a key)) otherwise. `chose` once Encrypt was clicked.
-    let pgp = RwSignal::new(None::<Option<Vec<String>>>);
-    let chose = StoredValue::new(false);
+    // Some(Some(availability)) otherwise. A message can override the account preference.
+    let pgp = RwSignal::new(None::<Option<api::EncryptionAvailability>>);
     let asks = StoredValue::new(0u64);
     // Only who it's from and to matters here, not every keystroke.
     let who = Memo::new(move |_| draft.with(|d| (d.account.clone(), recipients(&[&d.to, &d.cc, &d.bcc]))));
@@ -76,11 +76,9 @@ pub fn Compose(
                     if asks.get_value() != n {
                         return;
                     }
-                    // Encrypted by itself when everyone has a key, unless you decided.
-                    let ready = !people.is_empty() && answer.as_ref().is_some_and(Vec::is_empty);
-                    if !chose.get_value() || !ready {
-                        draft.update(|d| d.encrypt = ready && (d.encrypt || !chose.get_value()));
-                    }
+                    let ready = !people.is_empty() && answer.as_ref().is_some_and(|a| a.missing.is_empty());
+                    let automatic = answer.as_ref().is_some_and(|a| a.automatic);
+                    draft.update(|d| d.encrypt = ready && encrypt_choice.get_value().unwrap_or(automatic));
                     pgp.set(Some(answer));
                 });
             },
@@ -113,16 +111,30 @@ pub fn Compose(
     let finish = move |exit| {
         let changed = edits.get_value() != 0;
         let pending = edits.get_value() > saved_edits.get_value();
-        let d = draft.get_untracked();
+        let mut d = draft.get_untracked();
+        let choice = encrypt_choice.get_value();
         spawn_local(async move {
             let result = match exit {
-                Exit::Send => api::send_draft(d).await.map(|outcome| {
-                    if outcome.warnings.is_empty() {
-                        Some(t("Sent").into())
-                    } else {
-                        Some(outcome.warnings.iter().map(|message| said(message)).collect::<Vec<_>>().join("\n"))
-                    }
-                }),
+                Exit::Send => async {
+                    // The preview is debounced. Check the recipients of the
+                    // actual outgoing message before deciding automatically.
+                    d.encrypt = match choice {
+                        Some(encrypt) => encrypt,
+                        None => {
+                            let people = recipients(&[&d.to, &d.cc, &d.bcc]);
+                            !people.is_empty()
+                                && api::openpgp_missing(&d.account, people).await?
+                                    .is_some_and(|a| a.automatic && a.missing.is_empty())
+                        }
+                    };
+                    api::send_draft(d).await.map(|outcome| {
+                        if outcome.warnings.is_empty() {
+                            Some(t("Sent").into())
+                        } else {
+                            Some(outcome.warnings.iter().map(|message| said(message)).collect::<Vec<_>>().join("\n"))
+                        }
+                    })
+                }.await,
                 Exit::Keep if pending => api::save_draft(d).await.map(|_| Some(t("Saved in Drafts").into())),
                 Exit::Keep => Ok(changed.then(|| t("Saved in Drafts").into())),
                 Exit::Discard => match d.saved {
@@ -460,7 +472,8 @@ pub fn Compose(
             })}
             {move || error.get().map(|e| view! { <p class="gm-probe is-error" role="alert">{e}</p> })}
             <footer class="gm-compose__foot">
-                {move || pgp.get().flatten().map(|missing| {
+                {move || pgp.get().flatten().map(|availability| {
+                    let missing = availability.missing;
                     let can = missing.is_empty() && who.with(|(_, people)| !people.is_empty());
                     let tip = if missing.is_empty() { t("Encrypt and sign it with OpenPGP").to_string() } else { tf("No key for {}", &[&missing.join(", ")]) };
                     view! {
@@ -470,8 +483,9 @@ pub fn Compose(
                             disabled=!can
                             data-tip=tip
                             on:click=move |_| {
-                                chose.set_value(true);
-                                draft.update(|d| d.encrypt = !d.encrypt);
+                                let on = !draft.with_untracked(|d| d.encrypt);
+                                encrypt_choice.set_value(Some(on));
+                                draft.update(|d| d.encrypt = on);
                                 changed();
                             }
                         >

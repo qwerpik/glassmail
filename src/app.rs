@@ -387,6 +387,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
     let viewport = RwSignal::new(0u32);
     let settings = RwSignal::new(None::<Settings>);
     let settings_open = RwSignal::new(false);
+    let settings_add = RwSignal::new(false);
     let picker = RwSignal::new(false);
     // Empty Trash or Junk, asked about: the folder of the account it was asked for, and how many.
     let confirm_empty = RwSignal::new(None::<(Place, usize)>);
@@ -861,6 +862,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
         Action::CheckMail => spawn_local(api::check_mail()),
         Action::Settings => {
             if settings.with_untracked(Option::is_some) {
+                settings_add.set(false);
                 settings_open.set(true);
             }
         }
@@ -1139,7 +1141,12 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                 })}
                 {move || several.get().then(|| {
                     let list = mailboxes.get().and_then(Result::ok).unwrap_or_default();
-                    account_switcher(list, this_account, switch_to, move || run(Action::Settings), keymap)
+                    account_switcher(list, this_account, switch_to, move || {
+                        if settings.with_untracked(Option::is_some) {
+                            settings_add.set(true);
+                            settings_open.set(true);
+                        }
+                    }, keymap)
                 })}
                 <div class="gm-sidebar__folders">
                 {move || match mailboxes.get() {
@@ -1386,7 +1393,7 @@ fn Mail(dark: RwSignal<bool>, tour: RwSignal<Option<usize>>, theme: RwSignal<The
                 </section>
             }
         })}
-        {move || settings_open.get().then(|| view! { <SettingsSheet saved=settings open=settings_open theme tour /> })}
+        {move || settings_open.get().then(|| view! { <SettingsSheet saved=settings open=settings_open theme tour start_add=settings_add.get_untracked() /> })}
         {move || toast.get().map(|t| view! {
             <div class="gm-toast" role="status">
                 <span>{t.text}</span>

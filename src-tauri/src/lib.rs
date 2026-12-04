@@ -241,6 +241,12 @@ async fn save_settings(app: AppHandle, settings: config::Config, passwords: Hash
                 stores.insert(account.store.clone());
             }
             store::ensure(&config::mail_dir(account)).map_err(|e| e.to_string())?;
+            if account.auto_encrypt == Some(true)
+                && earlier.is_none_or(|a| a.auto_encrypt != Some(true))
+                && !openpgp::has_key(account)
+            {
+                openpgp::generate(account)?;
+            }
         }
         #[cfg(target_os = "android")]
         let first_account = before.accounts.is_empty() && !settings.accounts.is_empty();
@@ -560,7 +566,18 @@ async fn openpgp_export(app: AppHandle, account: String, title: String) -> Resul
 
 #[tauri::command]
 async fn openpgp_remove(account: String) -> Result<(), String> {
-    blocking(move || openpgp::remove_own(&account_by(&account)?)).await
+    blocking(move || {
+        let account = account_by(&account)?;
+        openpgp::remove_own(&account)?;
+        if account.auto_encrypt == Some(true) {
+            config::update(|settings| {
+                if let Some(a) = settings.accounts.iter_mut().find(|a| a.id == account.id) {
+                    a.auto_encrypt = Some(false);
+                }
+            })?;
+        }
+        Ok(())
+    }).await
 }
 
 #[tauri::command]
@@ -578,16 +595,24 @@ async fn openpgp_import_public(path: String) -> Result<Vec<String>, String> {
     blocking(move || openpgp::import_public(&read_picked(&path)?)).await
 }
 
-/// Whether a message from `account` to these addresses can go encrypted:
-/// the addresses that have no key (empty: it can, if the account has a key).
+#[derive(Serialize)]
+struct EncryptionAvailability {
+    missing: Vec<String>,
+    automatic: bool,
+}
+
+/// An account with a key can encrypt to people whose keys it has.
 #[tauri::command]
-async fn openpgp_missing(account: String, recipients: Vec<String>) -> Result<Option<Vec<String>>, String> {
+async fn openpgp_missing(account: String, recipients: Vec<String>) -> Result<Option<EncryptionAvailability>, String> {
     blocking(move || {
         let account = account_by(&account)?;
         if !openpgp::has_key(&account) {
             return Ok(None);
         }
-        Ok(Some(openpgp::missing(&recipients)))
+        Ok(Some(EncryptionAvailability {
+            missing: openpgp::missing(&recipients),
+            automatic: account.auto_encrypt.unwrap_or(true),
+        }))
     })
     .await
 }

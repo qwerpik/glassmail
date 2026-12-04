@@ -723,7 +723,13 @@ pub async fn openpgp_import_public(path: &str) -> Result<Vec<String>, String> {
 }
 
 /// None: the account has no key. Some(addresses without a key; empty = all set).
-pub async fn openpgp_missing(account: &str, recipients: Vec<String>) -> Result<Option<Vec<String>>, String> {
+#[derive(Clone, Deserialize)]
+pub struct EncryptionAvailability {
+    pub missing: Vec<String>,
+    pub automatic: bool,
+}
+
+pub async fn openpgp_missing(account: &str, recipients: Vec<String>) -> Result<Option<EncryptionAvailability>, String> {
     #[derive(Serialize)]
     struct Args<'a> {
         account: &'a str,

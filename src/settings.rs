@@ -6,10 +6,10 @@ use std::collections::HashMap;
 use leptos::{ev, prelude::*, task::spawn_local};
 use wasm_bindgen::JsCast;
 
-use crate::api::{self, Account, Language, MarkRead, PicturePolicy, Protocol, Security, Settings, Smtp, Theme};
+use crate::account_setup::{AccountSetup, ConnectedAccount, SetupProblem, default_port, guess_host};
+use crate::api::{self, Account, Language, MarkRead, PicturePolicy, Protocol, Security, Settings, SetupFailure, Theme};
 use crate::i18n::{t, tf};
 use crate::keys::{self, Action};
-use crate::onboarding::{default_port, guess_host};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
@@ -32,15 +32,25 @@ const TABS: &[(Tab, &str)] = &[
     (Tab::Keys, "Keys"),
 ];
 
+fn visible_tabs(advanced: bool) -> impl Iterator<Item = (Tab, &'static str)> {
+    TABS.iter().copied().filter(move |(tab, _)| {
+        advanced || matches!(tab, Tab::Account | Tab::Look | Tab::Writing | Tab::Encryption)
+    })
+}
+
 #[component]
 pub fn SettingsSheet(
     saved: RwSignal<Option<Settings>>,
     open: RwSignal<bool>,
     theme: RwSignal<Theme>,
     tour: RwSignal<Option<usize>>,
+    start_add: bool,
 ) -> impl IntoView {
     let Some(start) = saved.get_untracked() else { return ().into_any() };
     let draft = RwSignal::new(start);
+    let advanced = Memo::new(move |_| draft.with(|d| d.look.advanced));
+    let adding = RwSignal::new(start_add);
+    let checking = RwSignal::new(false);
     // Passwords typed, by account address.
     let passwords = RwSignal::new(HashMap::<String, String>::new());
     // The account the Accounts tab shows.
@@ -54,10 +64,16 @@ pub fn SettingsSheet(
     // The look previews as it's picked; Cancel puts the saved one back.
     Effect::new(move |_| theme.set(draft.with(|d| d.look.theme)));
     let cancel = move || {
+        if saving.get_untracked() || checking.get_untracked() {
+            return;
+        }
         theme.set(saved.with_untracked(|s| s.as_ref().map(|s| s.look.theme).unwrap_or_default()));
         open.set(false);
     };
     let save = move || {
+        if saving.get_untracked() || adding.get_untracked() || checking.get_untracked() {
+            return;
+        }
         saving.set(true);
         error.set(None);
         let settings = draft.get_untracked();
@@ -73,15 +89,55 @@ pub fn SettingsSheet(
                     }
                     // The backend fills in new accounts' mail folders.
                     saved.set(api::get_settings().await.ok());
+                    saving.set(false);
                     open.set(false);
                 }
-                Err(e) => error.set(Some(crate::i18n::said(&e))),
+                Err(e) => {
+                    error.set(Some(crate::i18n::said(&e)));
+                    saving.set(false);
+                }
             }
-            saving.set(false);
         });
     };
 
+    let stop_add = Callback::new(move |()| {
+        if start_add && draft.with_untracked(|d| d.accounts.iter().all(|a| a.id.is_some())) {
+            cancel();
+        } else {
+            adding.set(false);
+            error.set(None);
+        }
+    });
+    let begin_add = move || {
+        capturing.set(None);
+        error.set(None);
+        adding.set(true);
+    };
+    let add_account = Callback::new(move |(account, password): ConnectedAccount| {
+        if draft.with_untracked(|d| d.accounts.iter().any(|a| a.address.eq_ignore_ascii_case(&account.address))) {
+            error.set(Some(t("That account is already here.").into()));
+            return;
+        }
+        passwords.update(|p| { p.insert(account.address.clone(), password); });
+        let index = draft.with_untracked(|d| d.accounts.len());
+        draft.update(|d| d.accounts.push(account));
+        which.set(index);
+        tab.set(Tab::Account);
+        error.set(None);
+        adding.set(false);
+    });
+
     let keys = window_event_listener(ev::keydown, move |e| {
+        if adding.get_untracked() {
+            if e.key() == "Escape" && !checking.get_untracked() {
+                e.prevent_default();
+                stop_add.run(());
+            }
+            return;
+        }
+        if saving.get_untracked() || checking.get_untracked() {
+            return;
+        }
         if let Some(action) = capturing.get_untracked() {
             e.prevent_default();
             let key = e.key();
@@ -101,13 +157,14 @@ pub fn SettingsSheet(
             .target()
             .and_then(|t| t.dyn_into::<web_sys::HtmlElement>().ok())
             .is_some_and(|el| matches!(el.tag_name().as_str(), "INPUT" | "SELECT" | "TEXTAREA"));
-        let at = TABS.iter().position(|(t, _)| *t == tab.get_untracked()).unwrap_or(0);
+        let tabs: Vec<_> = visible_tabs(advanced.get_untracked()).collect();
+        let at = tabs.iter().position(|(t, _)| *t == tab.get_untracked()).unwrap_or(0);
         match e.key().as_str() {
             "Escape" => cancel(),
             "Enter" if e.ctrl_key() => save(),
             // Arrow keys move between tabs, as in any tab list.
-            "ArrowRight" if !in_field => tab.set(TABS[(at + 1) % TABS.len()].0),
-            "ArrowLeft" if !in_field => tab.set(TABS[(at + TABS.len() - 1) % TABS.len()].0),
+            "ArrowRight" if !in_field => tab.set(tabs[(at + 1) % tabs.len()].0),
+            "ArrowLeft" if !in_field => tab.set(tabs[(at + tabs.len() - 1) % tabs.len()].0),
             _ => return,
         }
         e.prevent_default();
@@ -115,21 +172,15 @@ pub fn SettingsSheet(
     on_cleanup(move || keys.remove());
 
     let account = move || {
-        let count = draft.with(|d| d.accounts.len());
-        let add = move |_| {
-            draft.update(|d| d.accounts.push(blank()));
-            which.set(count);
-            probe.set(None);
-        };
-        if count == 0 {
-            let path = draft.with(|d| d.maildir.clone()).unwrap_or_default();
+        if draft.with_untracked(|d| d.accounts.is_empty()) {
             return view! {
                 <p>{t("glassmail reads this Maildir and doesn’t fetch mail itself:")}</p>
                 <label class="gm-field">
                     <span>{t("Maildir folder")}</span>
-                    <input prop:value=path on:input=move |ev| draft.update(|d| d.maildir = Some(event_target_value(&ev))) />
+                    <input prop:value=move || draft.with(|d| d.maildir.clone().unwrap_or_default())
+                        on:input=move |ev| draft.update(|d| d.maildir = Some(event_target_value(&ev))) />
                 </label>
-                <button class="gm-link" on:click=add>{t("Add an account to fetch and send mail")}</button>
+                <button class="gm-link" on:click=move |_| begin_add()>{t("Add another account")}</button>
             }
             .into_any();
         }
@@ -157,11 +208,12 @@ pub fn SettingsSheet(
         };
         let remove = move |_| {
             let i = at();
-            draft.update(|d| {
-                if i < d.accounts.len() {
-                    d.accounts.remove(i);
-                }
-            });
+            let removed = draft.try_update(|d| {
+                (i < d.accounts.len()).then(|| d.accounts.remove(i))
+            }).flatten();
+            if let Some(account) = removed {
+                passwords.update(|p| { p.remove(&account.address); });
+            }
             which.set(i.saturating_sub(1));
             probe.set(None);
         };
@@ -180,7 +232,7 @@ pub fn SettingsSheet(
                         }
                     })
                     .collect_view()}
-                <button class="gm-accounts__add" aria-label=t("Add an account") data-tip=t("Add an account") on:click=add>
+                <button class="gm-accounts__add" aria-label=t("Add an account") data-tip=t("Add an account") on:click=move |_| begin_add()>
                     <span class="gm-ico" inner_html=crate::icons::svg("add")></span>
                 </button>
             </div>
@@ -196,7 +248,6 @@ pub fn SettingsSheet(
                             if a.host.is_empty() {
                                 a.host = guess_host(&v, a.protocol);
                                 a.port = default_port(a.protocol, a.security);
-                                a.smtp = Smtp::default();
                             }
                             if a.username.is_empty() {
                                 a.username = v.trim().to_string();
@@ -243,6 +294,16 @@ pub fn SettingsSheet(
                     <input inputmode="numeric" prop:value=field(|a| a.port.to_string()) on:input=set(|a, v| a.port = v.trim().parse().unwrap_or(a.port)) />
                 </label>
             </div>
+            <label class="gm-field">
+                <span>{t("Incoming security")}</span>
+                <select on:change=set(|a, v| {
+                    a.security = if v == "starttls" { Security::Starttls } else { Security::Tls };
+                    a.port = default_port(a.protocol, a.security);
+                })>
+                    <option value="tls" prop:selected=move || draft.with(|d| d.accounts.get(at()).is_some_and(|a| a.security == Security::Tls))>{t("TLS")}</option>
+                    <option value="starttls" prop:selected=move || draft.with(|d| d.accounts.get(at()).is_some_and(|a| a.security == Security::Starttls))>{t("STARTTLS")}</option>
+                </select>
+            </label>
             <div class="gm-fields gm-fields--3">
                 <label class="gm-field">
                     <span>{t("Sending server")}</span>
@@ -263,6 +324,11 @@ pub fn SettingsSheet(
                     <input inputmode="numeric" prop:value=field(|a| a.smtp.port.to_string()) on:input=set(|a, v| a.smtp.port = v.trim().parse().unwrap_or(a.smtp.port)) />
                 </label>
             </div>
+            <label class="gm-field">
+                <span>{t("Sending user name")}</span>
+                <input placeholder=t("Like the incoming one") prop:value=field(|a| a.smtp.username.clone())
+                    on:input=set(|a, v| a.smtp.username = v.trim().to_string()) />
+            </label>
             <div class="gm-fields gm-fields--wide">
                 <label class="gm-field">
                     <span>{t("User name")}</span>
@@ -340,7 +406,7 @@ pub fn SettingsSheet(
         };
         view! {
             <div class="gm-looks" role="radiogroup" aria-label=t("Look")>
-                {choice(Theme::Desktop, t("Like my desktop"))}
+                {choice(Theme::Desktop, t("Like my device"))}
                 {choice(Theme::Light, t("Light"))}
                 {choice(Theme::Dark, t("Dark"))}
             </div>
@@ -360,6 +426,7 @@ pub fn SettingsSheet(
                     })
                     .collect_view()}
             </div>
+            {move || advanced.get().then(|| view! {
             <label class="gm-check">
                 <input
                     type="checkbox"
@@ -371,6 +438,7 @@ pub fn SettingsSheet(
                     <small>{t("The sun button in a message switches back to its own colours")}</small>
                 </span>
             </label>
+            })}
         }
     };
 
@@ -421,7 +489,9 @@ pub fn SettingsSheet(
                     on:input=move |ev| draft.update(|d| d.writing.signature = event_target_value(&ev))
                 ></textarea>
             </label>
-            <p class="gm-note">{t("It goes under the usual “-- ” line, so mail apps can tell it from the message. Ctrl+Enter sends a message; Esc keeps it in Drafts.")}</p>
+            {move || advanced.get().then(|| view! {
+                <p class="gm-note">{t("It goes under the usual “-- ” line, so mail apps can tell it from the message. Ctrl+Enter sends a message; Esc keeps it in Drafts.")}</p>
+            })}
         }
     };
 
@@ -518,67 +588,208 @@ pub fn SettingsSheet(
         }
     });
 
+    let accounts_empty = Memo::new(move |_| draft.with(|d| d.accounts.is_empty()));
+    let has_added = Memo::new(move |_| draft.with(|d| d.accounts.iter().any(|a| a.id.is_none())));
     view! {
-        <div class="gm-sheet-backdrop" on:click=move |_| cancel()></div>
-        <section class="gm-sheet gm-card" node_ref=sheet tabindex="-1" role="dialog" aria-modal="true" aria-label=t("Settings")>
-            <h2>{t("Settings")}</h2>
-            <nav class="gm-tabs" role="tablist">
-                {TABS
-                    .iter()
-                    .map(|(t, label)| {
-                        let t = *t;
-                        view! {
-                            <button role="tab" aria-selected=move || (tab.get() == t).to_string() on:click=move |_| tab.set(t)>
-                                {crate::i18n::t(label)}
+        <div class="gm-sheet-backdrop" on:click=move |_| {
+            if !adding.get_untracked() { cancel() }
+        }></div>
+        <section class="gm-sheet gm-card" node_ref=sheet tabindex="-1" role="dialog" aria-modal="true"
+            aria-label=move || t(if adding.get() { "Add an account" } else { "Settings" })>
+            {move || if adding.get() {
+                view! {
+                    <h2>{t("Add an account")}</h2>
+                    <div class="gm-sheet__body">
+                        <AccountSetup on_connected=add_account on_back=stop_add pending=checking />
+                    </div>
+                }.into_any()
+            } else {
+                view! {
+                    <h2>{t("Settings")}</h2>
+                    <nav class="gm-tabs" role="tablist">
+                        {move || visible_tabs(advanced.get()).map(|(item, label)| view! {
+                            <button role="tab" aria-selected=move || (tab.get() == item).to_string()
+                                disabled=move || checking.get() || saving.get()
+                                on:click=move |_| tab.set(item)>
+                                {t(label)}
                             </button>
-                        }
-                    })
-                    .collect_view()}
-            </nav>
-            <div class="gm-sheet__body">
-                {move || match tab.get() {
-                    Tab::Account => account().into_any(),
-                    Tab::Look => look().into_any(),
-                    Tab::Reading => reading().into_any(),
-                    Tab::Writing => writing().into_any(),
-                    Tab::Pictures => pictures().into_any(),
-                    Tab::Encryption => view! { <Encryption saved=saved /> }.into_any(),
-                    Tab::Keys => shortcuts().into_any(),
-                }}
-            </div>
+                        }).collect_view()}
+                    </nav>
+                    <div class="gm-sheet__body">
+                        {move || match (tab.get(), advanced.get()) {
+                            (Tab::Account, true) => { accounts_empty.track(); account().into_any() }
+                            (Tab::Account, false) => view! { <SimpleAccounts draft passwords checking on_add=Callback::new(move |()| begin_add()) /> }.into_any(),
+                            (Tab::Look, _) => look().into_any(),
+                            (Tab::Reading, _) => reading().into_any(),
+                            (Tab::Writing, _) => writing().into_any(),
+                            (Tab::Pictures, _) => pictures().into_any(),
+                            (Tab::Encryption, true) => view! { <Encryption saved draft /> }.into_any(),
+                            (Tab::Encryption, false) => view! { <SimpleEncryption draft /> }.into_any(),
+                            (Tab::Keys, _) => shortcuts().into_any(),
+                        }}
+                    </div>
+                    {move || has_added.get().then(|| view! { <p class="gm-note">{t("Save to finish adding your account.")}</p> })}
+                    <label class="gm-check">
+                        <input type="checkbox" role="switch" prop:checked=move || advanced.get()
+                            disabled=move || saving.get() || checking.get()
+                            on:change=move |ev| {
+                                let on = event_target_checked(&ev);
+                                if !on && !visible_tabs(false).any(|(item, _)| item == tab.get_untracked()) {
+                                    tab.set(Tab::Account);
+                                }
+                                probe.set(None);
+                                capturing.set(None);
+                                draft.update(|d| d.look.advanced = on);
+                            } />
+                        <span>{t("Show advanced settings")}</span>
+                    </label>
+                    <div class="gm-card__actions">
+                        <button class="gm-btn" disabled=move || checking.get() || saving.get() on:click=move |_| cancel()>{t("Cancel")}</button>
+                        <button class="gm-btn gm-btn--primary" disabled=move || saving.get() || checking.get() on:click=move |_| save()>{t("Save")}</button>
+                    </div>
+                }.into_any()
+            }}
             {move || error.get().map(|e| view! { <p class="gm-probe is-error" role="alert">{e}</p> })}
-            <div class="gm-card__actions">
-                <button class="gm-btn" on:click=move |_| cancel()>{t("Cancel")}</button>
-                <button class="gm-btn gm-btn--primary" disabled=move || saving.get() on:click=move |_| save()>{t("Save")}</button>
-            </div>
         </section>
     }
     .into_any()
 }
 
-/// A new account in the Accounts tab; the address fills in the servers.
-fn blank() -> Account {
-    Account {
-        id: None,
-        protocol: Protocol::Pop3,
-        address: String::new(),
-        name: String::new(),
-        host: String::new(),
-        port: 995,
-        security: Security::Tls,
-        username: String::new(),
-        keep_days: 14,
-        sync_to_server: true,
-        check_minutes: 5,
-        store: String::new(),
-        smtp: Smtp::default(),
+#[component]
+fn SimpleAccounts(
+    draft: RwSignal<Settings>,
+    passwords: RwSignal<HashMap<String, String>>,
+    checking: RwSignal<bool>,
+    on_add: Callback<()>,
+) -> impl IntoView {
+    let editing = RwSignal::new(None::<usize>);
+    let rows = Memo::new(move |_| draft.with(|d| {
+        d.accounts.iter().map(|a| (a.address.clone(), a.name.clone())).collect::<Vec<_>>()
+    }));
+    view! {
+        <ul class="gm-list-plain gm-simple-accounts">
+            {move || rows.get().into_iter().enumerate().map(|(index, (address, name))| {
+                let for_remove = address.clone();
+                let for_password = address.clone();
+                let editing_row = move || editing.get() == Some(index);
+                view! {
+                    <li>
+                        <div>
+                            {(!name.trim().is_empty()).then(|| view! { <strong>{name}</strong> })}
+                            <div>{address}</div>
+                            {move || {
+                                let saved = draft.with(|d| d.accounts.get(index).is_some_and(|a| a.id.is_some()));
+                                let pending = saved && passwords.with(|p| p.get(&for_password).is_some_and(|p| !p.is_empty()));
+                                pending.then(|| view! { <small>{t("Save to use the new password.")}</small> })
+                            }}
+                        </div>
+                        <div class="gm-row-actions">
+                            <button class="gm-link" disabled=move || checking.get() on:click=move |_| {
+                                editing.set(if editing_row() { None } else { Some(index) });
+                            }>{t("Change password")}</button>
+                            <button class="gm-link" disabled=move || checking.get() on:click=move |_| {
+                                editing.set(None);
+                                draft.update(|d| {
+                                    if let Some(i) = d.accounts.iter().position(|a| a.address == for_remove) {
+                                        d.accounts.remove(i);
+                                    }
+                                });
+                                passwords.update(|p| { p.remove(&for_remove); });
+                            }>{t("Remove account")}</button>
+                        </div>
+                        {move || editing_row().then(|| view! {
+                            <ChangePassword draft passwords checking index on_done=Callback::new(move |()| editing.set(None)) />
+                        })}
+                    </li>
+                }
+            }).collect_view()}
+        </ul>
+        <button class="gm-link" disabled=move || checking.get() on:click=move |_| on_add.run(())>{t("Add another account")}</button>
+    }
+}
+
+#[component]
+fn ChangePassword(
+    draft: RwSignal<Settings>,
+    passwords: RwSignal<HashMap<String, String>>,
+    checking: RwSignal<bool>,
+    index: usize,
+    on_done: Callback<()>,
+) -> impl IntoView {
+    let typed = RwSignal::new(String::new());
+    let issue = RwSignal::new(None::<SetupFailure>);
+    view! {
+        <form class="gm-account-setup" on:submit=move |ev: ev::SubmitEvent| {
+            ev.prevent_default();
+            if checking.get_untracked() {
+                return;
+            }
+            let Some(account) = draft.with_untracked(|d| d.accounts.get(index).cloned()) else { return };
+            let password = typed.get_untracked();
+            issue.set(None);
+            checking.set(true);
+            spawn_local(async move {
+                let result = api::check_account_password(&account, &password).await;
+                checking.set(false);
+                match result {
+                    Ok(()) => {
+                        passwords.update(|p| { p.insert(account.address, password); });
+                        on_done.run(());
+                    }
+                    Err(e) => issue.set(Some(e)),
+                }
+            });
+        }>
+            <label class="gm-field">
+                <span>{t("New password")}</span>
+                <input type="password" autocomplete="current-password" required disabled=move || checking.get()
+                    prop:value=move || typed.get() on:input=move |ev| {
+                        issue.set(None);
+                        typed.set(event_target_value(&ev));
+                    } />
+            </label>
+            {move || checking.get().then(|| view! { <p class="gm-probe" role="status">{t("Checking your password…")}</p> })}
+            {move || issue.get().map(|problem| view! { <SetupProblem problem replacing=true /> })}
+            <button type="submit" class="gm-btn gm-btn--tonal" disabled=move || checking.get()>{t("Check new password")}</button>
+        </form>
+    }
+}
+
+#[component]
+fn SimpleEncryption(draft: RwSignal<Settings>) -> impl IntoView {
+    let accounts = draft.with_untracked(|d| d.accounts.iter().map(|a| (a.address.clone(), a.id.is_some())).collect::<Vec<_>>());
+    view! {
+        {accounts.is_empty().then(|| view! { <p>{t("Add an account to use encryption.")}</p> })}
+        {accounts.into_iter().enumerate().map(|(index, (address, existing))| {
+            let has_key = RwSignal::new((!existing).then_some(false));
+            if existing {
+                let address = address.clone();
+                spawn_local(async move {
+                    let result = api::openpgp_own(&address).await.ok().flatten().is_some();
+                    let _ = has_key.try_update(|v| *v = Some(result));
+                });
+            }
+            view! {
+                <label class="gm-check">
+                    <input type="checkbox" role="switch" disabled=move || has_key.with(Option::is_none)
+                        prop:checked=move || draft.with(|d| d.accounts.get(index).is_some_and(|a| {
+                            a.auto_encrypt.unwrap_or_else(|| has_key.get().unwrap_or(false))
+                        }))
+                        on:change=move |ev| {
+                            let on = event_target_checked(&ev);
+                            draft.update(|d| d.accounts[index].auto_encrypt = Some(on));
+                        } />
+                    <span>{t("Encrypt mail when I can")}<small>{address}</small></span>
+                </label>
+            }
+        }).collect_view()}
     }
 }
 
 /// Settings, Encryption: each account's OpenPGP key (make, import, give
 /// away, remove) and the keys glassmail knows for other people.
 #[component]
-fn Encryption(saved: RwSignal<Option<Settings>>) -> impl IntoView {
+fn Encryption(saved: RwSignal<Option<Settings>>, draft: RwSignal<Settings>) -> impl IntoView {
     // Only accounts already saved have an id to hang a key on.
     let accounts: Vec<String> = saved.with_untracked(|s| s.as_ref().map(|s| s.accounts.iter().filter(|a| a.id.is_some()).map(|a| a.address.clone()).collect()).unwrap_or_default());
     let own = RwSignal::new(HashMap::<String, Option<api::KeyInfo>>::new());
@@ -646,7 +857,19 @@ fn Encryption(saved: RwSignal<Option<Settings>>) -> impl IntoView {
             return;
         }
         removing.set(None);
-        spawn_local(async move { report(api::openpgp_remove(&account).await.map(|()| t("Key removed").into())) });
+        spawn_local(async move {
+            let removed = api::openpgp_remove(&account).await;
+            if removed.is_ok() {
+                draft.update(|d| {
+                    if let Some(a) = d.accounts.iter_mut().find(|a| a.address == account)
+                        && a.auto_encrypt == Some(true)
+                    {
+                        a.auto_encrypt = Some(false);
+                    }
+                });
+            }
+            report(removed.map(|()| t("Key removed").into()));
+        });
     };
     let import_public = move |_| {
         spawn_local(async move {
