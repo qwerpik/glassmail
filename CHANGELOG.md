@@ -2,9 +2,11 @@
 
 ## Unreleased
 
+**glassmail is now called Origami.** The old name came from the liquid-glass look the app no longer has. On first start Origami moves the old settings and mail folders (`~/.config/glassmail`, `~/.local/share/glassmail`) to `origami`, finds the saved password under either name, and still reads drafts saved before. `glassmail-update` now runs `origami-update`.
+
 ### New
 
-- **Encrypted mail (OpenPGP).** Make a key for an account or import yours in Settings, Encryption. glassmail learns people's keys from their mail (Autocrypt) or a file, opens mail encrypted to you, checks signatures, and sends encrypted and signed mail when everyone it goes to has a key. Tested against GnuPG in both directions.
+- **Encrypted mail (OpenPGP).** Make a key for an account or import yours in Settings, Encryption. Origami learns people's keys from their mail (Autocrypt) or a file, opens mail encrypted to you, checks signatures, and sends encrypted and signed mail when everyone it goes to has a key. Tested against GnuPG in both directions.
 
 ## 0.7.0 (4 December 2026)
 
@@ -12,12 +14,12 @@ The first public release.
 
 ### New
 
-- **Windows and Android.** glassmail now runs on Windows (installer) and on Android 7 and later, besides Linux. On a phone it shows one screen at a time: folders, the list, the message, with the Back gesture between them.
+- **Windows and Android.** Origami now runs on Windows (installer) and on Android 7 and later, besides Linux. On a phone it shows one screen at a time: folders, the list, the message, with the Back gesture between them.
 - **Several accounts, quickly.** Each account has an avatar at the top of the rail with its unread count. Click one, press Ctrl+1 to Ctrl+9, or `` ` `` for the next. Each account comes back to the folder you left it in, and new mail goes out from the account you're looking at.
 - **All inboxes.** The first entry above the accounts (Ctrl+0) shows every account's mail together, each message tagged with its account.
 - **Search in all folders.** `in:all` or the All folders chip searches every folder of the account; `in:sent` searches one other folder.
 - **HTML replies.** A reply to, or forward of, an HTML message keeps the original's formatting and pictures inside the quote. Scripts and pictures from the internet are left out.
-- **Polish.** The whole interface in Polish (Settings, Look, Language), including what glassmail writes into replies and forwards.
+- **Polish.** The whole interface in Polish (Settings, Look, Language), including what Origami writes into replies and forwards.
 - **Packages.** AppImage, .deb, Flatpak and an AUR recipe for Linux, an installer for Windows, an app bundle for Google Play.
 
 ### Better
@@ -30,7 +32,7 @@ The first public release.
 ### Fixed
 
 - Empty Trash could empty the Trash of an account other than the one it asked about.
-- POP3 could delete a message on the server that glassmail never downloaded, when two accounts had similar addresses.
+- POP3 could delete a message on the server that Origami never downloaded, when two accounts had similar addresses.
 - Moving a message into a folder that already held a file of the same name replaced that file.
 - Two accounts' messages with the same file name could stand in for each other.
 - Reply right after switching messages could quote the previous conversation.
@@ -38,4 +40,4 @@ The first public release.
 
 ### Upgrading from 0.6
 
-Your settings, mail and password stay where they are. On first start glassmail gives each account a permanent id and moves its fetch history next to it; nothing is downloaded twice and nothing is deleted early.
+Your settings, mail and password stay where they are. On first start Origami gives each account a permanent id and moves its fetch history next to it; nothing is downloaded twice and nothing is deleted early.

@@ -175,7 +175,7 @@ fn open(root: &Path) -> tantivy::Result<Open> {
 }
 
 fn open_dir(dir: &Path) -> tantivy::Result<Open> {
-    let version = dir.join("glassmail-version");
+    let version = dir.join("origami-version");
     if fs::read_to_string(&version).ok().as_deref() != Some(VERSION) {
         let _ = fs::remove_dir_all(dir);
     }
@@ -369,7 +369,7 @@ mod tests {
     /// Indexes a small Maildir and finds by sender, body, filters and folder.
     #[test]
     fn finds_mail() {
-        let base = std::env::temp_dir().join(format!("glassmail-index-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("origami-index-{}", std::process::id()));
         let root = base.join("mail");
         for sub in ["cur", "new", "tmp"] {
             fs::create_dir_all(root.join(sub)).unwrap();

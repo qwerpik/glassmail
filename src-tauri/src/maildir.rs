@@ -26,7 +26,7 @@ use crate::{config, imap_sync::{Action, LocalChanges, Location}};
 const FOLDER_ORDER: &[&str] = &["Inbox", "Drafts", "Sent", "Junk", "Trash", "Archive"];
 const SNIPPET_CHARS: usize = 180;
 
-/// One Maildir glassmail shows: an account's own store, or a Maildir that
+/// One Maildir Origami shows: an account's own store, or a Maildir that
 /// belongs to no account (`account` empty).
 pub struct Source {
     pub account: String,
@@ -136,7 +136,7 @@ fn cache_file() -> PathBuf {
     config::data_dir().join("cache/messages.json")
 }
 
-/// The Maildirs to show: `GLASSMAIL_MAILDIR`, else every account's own store,
+/// The Maildirs to show: `ORIGAMI_MAILDIR`, else every account's own store,
 /// else a Maildir chosen in setup, else Evolution's.
 pub fn sources() -> Vec<Source> {
     let one = |root: PathBuf| vec![Source { account: String::new(), root }];
@@ -156,7 +156,7 @@ pub fn sources() -> Vec<Source> {
 }
 
 /// The Maildir of an account; an empty address means the first one. With
-/// `GLASSMAIL_MAILDIR` set, that Maildir stands in for every account.
+/// `ORIGAMI_MAILDIR` set, that Maildir stands in for every account.
 pub fn root(account: &str) -> Result<PathBuf, String> {
     if let Some(dir) = crate::config::env("MAILDIR") {
         return Ok(PathBuf::from(dir));
@@ -651,7 +651,7 @@ pub(crate) fn move_with_changes(
                     Err(e) => return Err(e.to_string()),
                 }
             }
-            key = format!("{}.glassmail", uuid::Uuid::new_v4());
+            key = format!("{}.origami", uuid::Uuid::new_v4());
             destination = if name.to_string_lossy().contains(crate::store::FLAG_SEPARATOR) {
                 dir.join(format!("{key}{}{}", crate::store::FLAG_SEPARATOR, entry.flags))
             } else {
@@ -718,7 +718,7 @@ pub(crate) fn remove_sent_draft_with_changes(root: &Path, id: &str, changes: Opt
         .map_err(|e| e.to_string())
 }
 
-/// Stores a message glassmail wrote (Sent, Drafts) and returns its id.
+/// Stores a message Origami wrote (Sent, Drafts) and returns its id.
 pub fn add(account: &str, folder: &str, raw: &[u8], flags: &str) -> Result<String, String> {
     let dir = crate::store::folder(&root(account)?, folder);
     crate::store::deliver(&dir, raw, Some(flags)).map_err(|e| e.to_string())
@@ -893,10 +893,10 @@ mod tests {
     /// Flags change by rename only (a message in `new/` moves to `cur/`), moves
     /// keep the id and flags, only Trash and Junk can be emptied, and replies
     /// join their conversation across folders. One test, since it points
-    /// GLASSMAIL_MAILDIR and GLASSMAIL_DATA_DIR at its own folders.
+    /// ORIGAMI_MAILDIR and ORIGAMI_DATA_DIR at its own folders.
     #[test]
     fn flags_moves_emptying_and_conversations() {
-        let root = std::env::temp_dir().join(format!("glassmail-test-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("origami-test-{}", std::process::id()));
         let sep = crate::store::FLAG_SEPARATOR;
         for sub in ["cur", "new", "tmp", ".Sent/cur", ".Sent/new", ".Sent/tmp"] {
             fs::create_dir_all(root.join(sub)).unwrap();
@@ -911,8 +911,8 @@ mod tests {
         fs::write(root.join(format!("cur/1700000300.1_4.host{sep}")), "From: Shop <noreply@z.com>\r\nMessage-ID: <d@x>\r\nSubject: other\r\n\r\nalone").unwrap();
         // SAFETY: the only test that touches these variables.
         unsafe {
-            std::env::set_var("GLASSMAIL_MAILDIR", &root);
-            std::env::set_var("GLASSMAIL_DATA_DIR", root.join("data"));
+            std::env::set_var("ORIGAMI_MAILDIR", &root);
+            std::env::set_var("ORIGAMI_DATA_DIR", root.join("data"));
         }
 
         let inbox = list("", "Inbox").unwrap();
@@ -978,7 +978,7 @@ mod tests {
         assert_eq!(fs::read_to_string(root.join("new").join(&moved[1])).unwrap(), "second");
     }
 
-    /// What one account lists: `GLASSMAIL_CONFIG_DIR=… GLASSMAIL_DATA_DIR=… GM_ACCOUNT=… cargo test -- --ignored --nocapture lists_an_account`.
+    /// What one account lists: `ORIGAMI_CONFIG_DIR=… ORIGAMI_DATA_DIR=… GM_ACCOUNT=… cargo test -- --ignored --nocapture lists_an_account`.
     #[test]
     #[ignore]
     fn lists_an_account() {

@@ -1,6 +1,6 @@
-//! What the desktop looks like, so glassmail can match it: the current Omarchy
+//! What the desktop looks like, so Origami can match it: the current Omarchy
 //! theme's accent seeds a Material 3 colour scheme (dynamic colour), and its
-//! mode says light or dark. Without a theme glassmail uses its own seed.
+//! mode says light or dark. Without a theme Origami uses its own seed.
 
 use std::collections::BTreeMap;
 
@@ -15,7 +15,7 @@ use material_colors::{
 };
 use serde::Serialize;
 
-/// glassmail's own seed: the sea green it always had.
+/// Origami's own seed: the sea green it always had.
 const SEED: u32 = 0x08655a;
 /// The flag's colour before it's harmonised with the seed.
 const FLAG: u32 = 0xe0a030;
@@ -190,7 +190,7 @@ yellow = "#e0af68""##;
     }
 
     /// The fallback colours in styles/tokens.css:
-    /// `cargo test -p glassmail -- --ignored --nocapture fallback_css`.
+    /// `cargo test -p origami -- --ignored --nocapture fallback_css`.
     #[test]
     #[ignore]
     fn fallback_css() {
@@ -206,7 +206,7 @@ yellow = "#e0af68""##;
         );
     }
 
-    /// What this machine reports: `cargo test -p glassmail -- --ignored --nocapture this_desktop`.
+    /// What this machine reports: `cargo test -p origami -- --ignored --nocapture this_desktop`.
     #[test]
     #[ignore]
     fn this_desktop() {

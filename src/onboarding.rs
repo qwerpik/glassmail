@@ -200,7 +200,7 @@ pub fn Onboarding(
                 true,
             ),
             Some(Ok(_)) if account.with_untracked(Option::is_some) => (t("All set"), t("Your inbox is ready.").into(), true),
-            Some(Ok(_)) => (t("All set"), tf("glassmail reads {}.", &[&folder_path.get_untracked()]), true),
+            Some(Ok(_)) => (t("All set"), tf("Origami reads {}.", &[&folder_path.get_untracked()]), true),
             Some(Err(e)) => (t("Setup didn’t finish"), crate::i18n::said(&e), false),
             None => (t("Setting up"), String::new(), false),
         };

@@ -38,9 +38,9 @@ struct WorkerContext {
 }
 
 pub fn plugin() -> TauriPlugin<Wry> {
-    Builder::new("glassmail-android")
+    Builder::new("origami-android")
         .setup(|_, api| {
-            let handle = api.register_android_plugin("io.github.qwerpik.glassmail", "PlatformPlugin")?;
+            let handle = api.register_android_plugin("io.github.qwerpik.origami", "PlatformPlugin")?;
             let _ = PLATFORM.set(handle);
             Ok(())
         })
@@ -137,7 +137,7 @@ fn init_worker_context<'a>(
         .l()?;
     let app_ref = if app_ctx.is_null() { context } else { &app_ctx };
     let app_context = env.new_global_ref(app_ref)?;
-    let cred_class = env.find_class(jni_str!("io/github/qwerpik/glassmail/CredentialStore"))?;
+    let cred_class = env.find_class(jni_str!("io/github/qwerpik/origami/CredentialStore"))?;
     let credential_store = env.new_global_ref(cred_class)?;
     let _ = WORKER_CONTEXT.set(WorkerContext {
         vm,
@@ -170,7 +170,7 @@ fn background_check() -> (bool, Vec<String>) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_qwerpik_glassmail_MailCheckBridge_checkMail<'caller>(
+pub extern "system" fn Java_io_github_qwerpik_origami_MailCheckBridge_checkMail<'caller>(
     mut unowned_env: EnvUnowned<'caller>,
     _class: JClass<'caller>,
     context: JObject<'caller>,

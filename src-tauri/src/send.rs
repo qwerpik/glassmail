@@ -37,9 +37,12 @@ use crate::{
 pub(crate) const MAX_ATTACHMENTS: u64 = 18 * 1024 * 1024;
 static MADE: AtomicU64 = AtomicU64::new(0);
 /// Kept in a draft's own copy, so carrying on with it still means to encrypt.
-const ENCRYPT_HEADER: &str = "X-Glassmail-Encrypt";
+const ENCRYPT_HEADER: &str = "X-Origami-Encrypt";
 /// Kept in a draft's own copy, so carrying on with it still knows what it answers.
-const ORIGIN_HEADER: &str = "X-Glassmail-Origin";
+const ORIGIN_HEADER: &str = "X-Origami-Origin";
+/// The same headers in drafts saved before the rename.
+const OLD_ORIGIN_HEADER: &str = concat!("X-Glass", "mail-Origin");
+const OLD_ENCRYPT_HEADER: &str = concat!("X-Glass", "mail-Encrypt");
 
 #[derive(Serialize, Deserialize, Clone, Default, Debug)]
 pub struct Draft {
@@ -195,7 +198,7 @@ pub fn resume(account: &str, id: &str) -> Result<Draft, String> {
         attachments: extract_attachments(&msg, &config::cache_dir())?,
         saved: Some(SavedDraft { account: Some(account.into()), id: id.into() }),
         origin: Origin::from_message(&msg, account),
-        encrypt: msg.header_raw(ENCRYPT_HEADER).is_some_and(|v| v.trim() == "yes"),
+        encrypt: msg.header_raw(ENCRYPT_HEADER).or_else(|| msg.header_raw(OLD_ENCRYPT_HEADER)).is_some_and(|v| v.trim() == "yes"),
     })
 }
 
@@ -225,7 +228,10 @@ impl Origin {
     }
 
     fn from_message(message: &mail_parser::Message, saved_account: &str) -> Option<Self> {
-        let headers = message.header_as(ORIGIN_HEADER, HeaderForm::Text);
+        let mut headers = message.header_as(ORIGIN_HEADER, HeaderForm::Text);
+        if headers.is_empty() {
+            headers = message.header_as(OLD_ORIGIN_HEADER, HeaderForm::Text);
+        }
         let mut origin = Self::read(headers.first()?.as_text()?)?;
         origin.account.get_or_insert_with(|| saved_account.to_string());
         Some(origin)
@@ -383,7 +389,7 @@ fn build(draft: &Draft, me: &Account, kind: Kind, id: &str, date: SystemTime, qu
         .subject(draft.subject.trim())
         .message_id(Some(id.to_string()))
         .date(date)
-        .user_agent(format!("glassmail {}", env!("CARGO_PKG_VERSION")));
+        .user_agent(format!("Origami {}", env!("CARGO_PKG_VERSION")));
     let mut recipients = Vec::new();
     for m in mailboxes(&draft.to)? {
         recipients.push(m.email.clone());
@@ -524,7 +530,7 @@ struct HtmlQuote {
     inline: Vec<(String, Vec<u8>, String)>,
 }
 
-/// How your own words look in the HTML: as glassmail shows plain text.
+/// How your own words look in the HTML: as Origami shows plain text.
 const TEXT: &str = "font-family:sans-serif;font-size:14px;line-height:1.5";
 
 /// A finished HTML body and its pictures.
@@ -765,12 +771,12 @@ fn extract_attachments(msg: &mail_parser::Message, cache: &Path) -> Result<Vec<S
     Ok(out)
 }
 
-/// `<1730301234567.3.glassmail@example.com>`, unique per message.
+/// `<1730301234567.3.origami@example.com>`, unique per message.
 fn message_id(address: &str) -> String {
-    let domain = address.rsplit_once('@').map_or("glassmail.invalid", |(_, d)| d);
+    let domain = address.rsplit_once('@').map_or("origami.invalid", |(_, d)| d);
     let n = MADE.fetch_add(1, Ordering::Relaxed);
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or_default();
-    format!("<{nanos:x}.{}.{n}.glassmail@{domain}>", std::process::id())
+    format!("<{nanos:x}.{}.{n}.origami@{domain}>", std::process::id())
 }
 
 /// Maildir files use `\n` line ends.
@@ -839,7 +845,7 @@ username = "me@example.com""#)
     #[test]
     fn builds_replies_with_attachments() {
         let me = account();
-        let file = std::env::temp_dir().join(format!("glassmail-attach-{}.txt", std::process::id()));
+        let file = std::env::temp_dir().join(format!("origami-attach-{}.txt", std::process::id()));
         fs::write(&file, "hello file").unwrap();
         let draft = Draft {
             account: me.address.clone(),
@@ -859,7 +865,7 @@ username = "me@example.com""#)
         assert!(sent.contains("From: Me <me@example.com>"));
         assert!(!sent.contains("secret@y.org"));
         assert!(kept.contains("Bcc: secret@y.org"));
-        assert!(sent.contains("filename=\"glassmail-attach-"));
+        assert!(sent.contains("filename=\"origami-attach-"));
         // An unfinished draft without recipients can still be kept.
         let empty = Draft { account: me.address.clone(), ..Draft::default() };
         assert!(build(&empty, &me, Kind::Draft, "<x@example.com>", SystemTime::now(), None).is_ok());
@@ -898,7 +904,7 @@ username = "me@example.com""#)
         assert!(html.contains("Yes &lt;3") && html.contains("<b>Friday</b>"));
         assert!(!sent.contains(ORIGIN_HEADER));
         let kept = String::from_utf8(build(&draft, &me, Kind::Draft, "<i@example.com>", SystemTime::now(), Some(&quote)).unwrap().formatted()).unwrap();
-        assert!(kept.contains("X-Glassmail-Origin: v2"));
+        assert!(kept.contains("X-Origami-Origin: v2"));
         let back = MessageParser::default().parse(kept.as_bytes()).unwrap();
         assert_eq!(Origin::from_message(&back, "saved-owner@example.com"), draft.origin);
         let changed = Draft { body: "Yes\n> Friday? (cut)".into(), ..draft };
@@ -908,7 +914,7 @@ username = "me@example.com""#)
 
     #[test]
     fn origin_decodes_legacy_folded_folder_name() {
-        let raw = b"X-Glassmail-Origin: P old-id\r\n\t=?UTF-8?B?V2HFvG5l?=\r\n\r\nDraft";
+        let raw = b"X-Origami-Origin: P old-id\r\n\t=?UTF-8?B?V2HFvG5l?=\r\n\r\nDraft";
         let message = MessageParser::default().parse(raw).unwrap();
         assert_eq!(Origin::from_message(&message, "saved-owner@example.com"), Some(Origin {
             account: Some("saved-owner@example.com".into()), folder: "Ważne".into(), id: "old-id".into(), flag: "P".into(),

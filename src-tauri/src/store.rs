@@ -1,4 +1,4 @@
-//! Writing into glassmail's own Maildir: delivery through `tmp/` and a rename,
+//! Writing into Origami's own Maildir: delivery through `tmp/` and a rename,
 //! as the Maildir spec says, and the message keys that keep fetches and
 //! imports from ever storing the same message twice.
 
@@ -51,7 +51,7 @@ pub fn deliver(dir: &Path, raw: &[u8], flags: Option<&str>) -> io::Result<String
     ensure(dir)?;
     let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_default();
     let n = DELIVERED.fetch_add(1, Ordering::Relaxed);
-    let base = format!("{secs}.{}_{n}.glassmail", std::process::id());
+    let base = format!("{secs}.{}_{n}.origami", std::process::id());
     let tmp = dir.join("tmp").join(&base);
     fs::write(&tmp, raw)?;
     let target = match flags {

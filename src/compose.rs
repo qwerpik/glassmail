@@ -514,7 +514,7 @@ fn protect_send_history(sending: RwSignal<bool>) {
     let Some(entry) = window().history().ok()
         .and_then(|history| history.state().ok())
         .and_then(|state| state.as_string())
-        .filter(|state| state == "glassmail-compose")
+        .filter(|state| state == "origami-compose")
     else { return };
     // Capture before the phone's popstate handler changes the pane. Back has
     // already popped the entry, so put it back until the send resolves.

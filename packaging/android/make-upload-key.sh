@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $# != 1 ]]; then
-    printf 'Usage: %s /private/path/glassmail-upload.p12\n' "$0" >&2
+    printf 'Usage: %s /private/path/origami-upload.p12\n' "$0" >&2
     exit 2
 fi
 
@@ -27,7 +27,7 @@ if [[ -n ${JAVA_HOME:-} ]]; then
     keytool_cmd="$JAVA_HOME/bin/keytool"
 fi
 "$keytool_cmd" -genkeypair -storetype PKCS12 -keystore "$keystore" \
-    -alias glassmail-upload -keyalg RSA -keysize 2048 -validity 10000
+    -alias origami-upload -keyalg RSA -keysize 2048 -validity 10000
 
-printf '\nBack up %s and record the password and alias (glassmail-upload) in a password manager.\n' "$keystore"
-printf 'Use the same password for GLASSMAIL_KEYSTORE_PASSWORD and GLASSMAIL_KEY_PASSWORD with PKCS12.\n'
+printf '\nBack up %s and record the password and alias (origami-upload) in a password manager.\n' "$keystore"
+printf 'Use the same password for ORIGAMI_KEYSTORE_PASSWORD and ORIGAMI_KEY_PASSWORD with PKCS12.\n'

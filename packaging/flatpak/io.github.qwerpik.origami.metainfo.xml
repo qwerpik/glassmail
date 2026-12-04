@@ -1,24 +1,24 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>io.github.qwerpik.glassmail</id>
+  <id>io.github.qwerpik.origami</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>AGPL-3.0-only</project_license>
-  <name>glassmail</name>
+  <name>Origami</name>
   <summary>Read and send email with a Material 3 interface</summary>
   <developer id="io.github.qwerpik">
     <name>qwerpik</name>
   </developer>
   <description>
-    <p>glassmail fetches email over IMAP or POP3 and stores it in a local Maildir. It supports multiple accounts, a unified inbox, full-text search, and sending mail over SMTP.</p>
+    <p>origami fetches email over IMAP or POP3 and stores it in a local Maildir. It supports multiple accounts, a unified inbox, full-text search, and sending mail over SMTP.</p>
     <p>Read threaded conversations, draft replies, and switch between accounts with keyboard shortcuts. The interface is available in English and Polish.</p>
   </description>
-  <launchable type="desktop-id">io.github.qwerpik.glassmail.desktop</launchable>
+  <launchable type="desktop-id">io.github.qwerpik.origami.desktop</launchable>
   <categories>
     <category>Network</category>
     <category>Email</category>
   </categories>
-  <url type="homepage">https://github.com/qwerpik/glassmail</url>
-  <url type="bugtracker">https://github.com/qwerpik/glassmail/issues</url>
+  <url type="homepage">https://github.com/qwerpik/origami</url>
+  <url type="bugtracker">https://github.com/qwerpik/origami/issues</url>
   <content_rating type="oars-1.1"/>
   <!-- Add a screenshots element with a hosted image of the mail reader before submission. -->
 </component>

@@ -92,8 +92,8 @@ pub fn init_android_with_env(
 fn public_handshake() {
     use std::{net::ToSocketAddrs, time::Duration};
 
-    // GLASSMAIL_TLS_HOST=mail.example.org:995 checks another server.
-    let target = std::env::var("GLASSMAIL_TLS_HOST").unwrap_or_else(|_| "imap.gmail.com:993".into());
+    // ORIGAMI_TLS_HOST=mail.example.org:995 checks another server.
+    let target = std::env::var("ORIGAMI_TLS_HOST").unwrap_or_else(|_| "imap.gmail.com:993".into());
     let (host, port) = target.rsplit_once(':').map(|(h, p)| (h.to_string(), p.parse::<u16>().unwrap())).unwrap();
     let host = host.as_str();
     let timeout = Duration::from_secs(10);

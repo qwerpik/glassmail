@@ -248,7 +248,7 @@ pub(crate) fn SetupProblem(
     let advice = match problem {
         SetupFailure::SignIn(SignInProvider::Google) => Some((
             "https://myaccount.google.com/apppasswords",
-            "Turn on 2-Step Verification in your Google account, then create an app password for glassmail.",
+            "Turn on 2-Step Verification in your Google account, then create an app password for origami.",
             "Paste that password here and try again.",
         )),
         SetupFailure::SignIn(SignInProvider::Apple) => Some((
@@ -264,7 +264,7 @@ pub(crate) fn SetupProblem(
         SetupFailure::SignIn(SignInProvider::Microsoft) => Some((
             "https://account.microsoft.com/security",
             "If Microsoft offers app passwords for your account, turn on two-step verification, create an app password and paste it here.",
-            "If that fails, your account may require Microsoft sign-in, which glassmail can’t use yet.",
+            "If that fails, your account may require Microsoft sign-in, which Origami can’t use yet.",
         )),
         _ => None,
     };
@@ -272,13 +272,13 @@ pub(crate) fn SetupProblem(
         SetupFailure::Address => "Check your email address and try again.",
         SetupFailure::Password | SetupFailure::SignIn(_) => "That password didn’t work",
         SetupFailure::Server if replacing => {
-            "glassmail couldn’t connect to your mail server. Try again in a moment."
+            "Origami couldn’t connect to your mail server. Try again in a moment."
         }
         SetupFailure::Server => {
-            "glassmail couldn’t find your mail server. Ask your provider for its settings, or use Advanced setup."
+            "Origami couldn’t find your mail server. Ask your provider for its settings, or use Advanced setup."
         }
         SetupFailure::Proton => {
-            "To use Proton Mail with glassmail, set up Proton Mail Bridge first, then use Advanced setup."
+            "To use Proton Mail with Origami, set up Proton Mail Bridge first, then use Advanced setup."
         }
     };
     view! {

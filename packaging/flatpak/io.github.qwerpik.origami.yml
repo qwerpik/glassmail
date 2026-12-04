@@ -1,11 +1,11 @@
-app-id: io.github.qwerpik.glassmail
+app-id: io.github.qwerpik.origami
 runtime: org.gnome.Platform
 runtime-version: '50'
 sdk: org.gnome.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
   - org.freedesktop.Sdk.Extension.node24
-command: glassmail
+command: origami
 
 finish-args:
   - --share=network
@@ -18,12 +18,12 @@ finish-args:
   - --talk-name=org.freedesktop.Notifications
 
 modules:
-  - name: glassmail
+  - name: origami
     buildsystem: simple
     build-options:
       append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/node24/bin
       env:
-        CARGO_HOME: /run/build/glassmail/cargo
+        CARGO_HOME: /run/build/origami/cargo
         CARGO_NET_OFFLINE: 'true'
         CARGO_BUILD_JOBS: '8'
     build-commands:
@@ -39,9 +39,9 @@ modules:
         export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="--sysroot=$PWD/wasm-sysroot"
         export PATH="$PWD/trunk:$PWD/wasm-bindgen:$PWD/binaryen/bin:$PATH"
         trunk build --release --offline --locked
-      - cargo build --locked --offline --release -p glassmail
-      - install -Dm755 target/release/glassmail "$FLATPAK_DEST/bin/glassmail"
-      - sed "s/^Icon=glassmail$/Icon=$FLATPAK_ID/" packaging/glassmail.desktop > "$FLATPAK_ID.desktop"
+      - cargo build --locked --offline --release -p origami
+      - install -Dm755 target/release/origami "$FLATPAK_DEST/bin/origami"
+      - sed "s/^Icon=origami$/Icon=$FLATPAK_ID/" packaging/origami.desktop > "$FLATPAK_ID.desktop"
       - install -Dm644 "$FLATPAK_ID.desktop" "$FLATPAK_DEST/share/applications/$FLATPAK_ID.desktop"
       - install -Dm644 design/icon.svg "$FLATPAK_DEST/share/icons/hicolor/scalable/apps/$FLATPAK_ID.svg"
       - install -Dm644 "packaging/flatpak/$FLATPAK_ID.metainfo.xml" "$FLATPAK_DEST/share/metainfo/$FLATPAK_ID.metainfo.xml"

@@ -1,13 +1,13 @@
 # Roadmap
 
-Each version is usable on its own. Order matters: glassmail fetches its own mail before it
+Each version is usable on its own. Order matters: Origami fetches its own mail before it
 moves or deletes any, so it never fights another client over the same files, and so it
 works for people who don't use Evolution. (Flags are the exception: they live in the file
 name, which every Maildir client reads, so read/unread and flags already work in v0.1.)
 
 ## v0.1 — Reader ✅
 
-- [x] Read a local Maildir++ tree (Evolution's store by default, `GLASSMAIL_MAILDIR` to override)
+- [x] Read a local Maildir++ tree (Evolution's store by default, `ORIGAMI_MAILDIR` to override)
 - [x] Folders with unread counts, message list, reading pane
 - [x] Search as you type: word starts, any case, no diacritics needed; sender hits first
 - [x] Opening a message marks it read; `u` toggles unread, `s` toggles the flag
@@ -24,7 +24,7 @@ name, which every Maildir client reads, so read/unread and flags already work in
 
 - [x] Account setup screen: address, server, port, security; test the connection before saving
 - [x] Password in the system keyring (Secret Service), never in a file
-- [x] POP3 fetch into glassmail's own Maildir (`~/.local/share/glassmail/mail`), keep on server for N days, then delete
+- [x] POP3 fetch into Origami's own Maildir (`~/.local/share/origami/mail`), keep on server for N days, then delete
 - [x] UIDL cache, so nothing is downloaded twice, and Message-ID checks, so nothing is stored twice
 - [x] One-time import of the Evolution and Thunderbird stores, de-duplicated by Message-ID
 - [x] Take over an account Evolution already has (server, login and its saved password), and switch Evolution's copy off
@@ -42,7 +42,7 @@ name, which every Maildir client reads, so read/unread and flags already work in
 - [x] Look: follow the desktop, or always light, or always dark; HTML mail in dark mode on or off by default
 - [x] Pictures: always ask, always load, or never; the list of trusted senders, with remove
 - [x] Mail: account and server, how often to check, how long POP mail stays on the server, mark as read on open (right away, after 3 seconds, or never)
-- [x] Settings live in `~/.config/glassmail/config.toml`, so they can sit in your dotfiles
+- [x] Settings live in `~/.config/origami/config.toml`, so they can sit in your dotfiles
 - [x] First run: a welcome on your own wallpaper, then connect your mail (the v0.2 account setup) or point at an existing Maildir
 - [x] First run: pick the look with a live preview (desktop, light, dark)
 - [x] First run: a short interactive tour of the sidebar, search, the list and the reading pane, with their keys; skippable, `?` replays it
@@ -77,7 +77,7 @@ name, which every Maildir client reads, so read/unread and flags already work in
 
 The liquid-glass look is replaced (glass's own items under Design polish are dropped).
 
-- [x] Colours: Material dynamic colour (Content variant, 2025 spec) seeded by the Omarchy theme's accent, for light and dark; glassmail's own seed elsewhere
+- [x] Colours: Material dynamic colour (Content variant, 2025 spec) seeded by the Omarchy theme's accent, for light and dark; Origami's own seed elsewhere
 - [x] Google Sans Flex (round axis on headlines) and Material Symbols Rounded, filled for the current folder
 - [x] Expanded navigation rail with a New message FAB; folds to a collapsed rail with badges below 1200 px
 - [x] List and reading pane as rounded surface panes; rows with avatars in Expressive shapes
@@ -112,13 +112,13 @@ The liquid-glass look is replaced (glass's own items under Design polish are dro
 - [x] Unslop pass: quiet neutral glass, 4px grid, weights 400/500, the desktop's monospace for dates and counts
 - [x] Sheet and selection animations, respecting reduced motion: sheets, dialogs, the toolbar and the cover come in on springs, rows take and lose the selection smoothly with a hover layer, messages unfold in a conversation (closing still cuts)
 - [x] Accessibility pass: the message list is one focusable listbox that follows the open row, rows read out unread, flagged, attachments and another folder, folders read their unread count, Settings and dialogs take focus when they open (Cancel first where it deletes), a visible focus ring everywhere; colours come from Material's own contrast levels in both themes
-- [x] Translations, Polish first: Settings, Look, Language (follow the system, English or Polski); the whole interface, plural forms, folder names and dates, known errors from the backend, and the reply line, forward header and notification glassmail writes
+- [x] Translations, Polish first: Settings, Look, Language (follow the system, English or Polski); the whole interface, plural forms, folder names and dates, known errors from the backend, and the reply line, forward header and notification Origami writes
 
 ## Release
 
 - [x] Licence: AGPL-3.0-only, with the name and icon kept for the project (`TRADEMARKS.md`)
 - [x] CI: build, `clippy`, tests on every push (`.github/workflows/ci.yml`; runs once the repository is pushed)
-- [x] Packages: AUR (`glassmail-bin` recipe, and `packaging/arch` from git), Flatpak (manifest), AppImage, Debian and a Windows installer
+- [x] Packages: AUR (`origami-bin` recipe, and `packaging/arch` from git), Flatpak (manifest), AppImage, Debian and a Windows installer
 - [x] Android release build for Google Play (`.aab`, API 36), signing from a key kept outside the repository
 - [x] Screenshots for the README, from a made-up mailbox (`design/demo-mail.py`), and the Play graphics
 - [ ] A short launch video

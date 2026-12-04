@@ -174,7 +174,7 @@ pub fn SettingsSheet(
     let account = move || {
         if draft.with_untracked(|d| d.accounts.is_empty()) {
             return view! {
-                <p>{t("glassmail reads this Maildir and doesn’t fetch mail itself:")}</p>
+                <p>{t("Origami reads this Maildir and doesn’t fetch mail itself:")}</p>
                 <label class="gm-field">
                     <span>{t("Maildir folder")}</span>
                     <input prop:value=move || draft.with(|d| d.maildir.clone().unwrap_or_default())
@@ -807,7 +807,7 @@ fn SimpleEncryption(draft: RwSignal<Settings>) -> impl IntoView {
 }
 
 /// Settings, Encryption: each account's OpenPGP key (make, import, give
-/// away, remove) and the keys glassmail knows for other people.
+/// away, remove) and the keys Origami knows for other people.
 #[component]
 fn Encryption(saved: RwSignal<Option<Settings>>, draft: RwSignal<Settings>) -> impl IntoView {
     // Only accounts already saved have an id to hang a key on.
@@ -901,7 +901,7 @@ fn Encryption(saved: RwSignal<Option<Settings>>, draft: RwSignal<Settings>) -> i
     let forget = move |address: String| spawn_local(async move { report(api::openpgp_forget(&address).await.map(|()| t("Key forgotten").into())) });
 
     view! {
-        <p class="gm-note">{t("With a key, glassmail signs and encrypts mail to people whose key it knows, and opens mail encrypted to you. It learns people's keys from their mail (Autocrypt) or from a file.")}</p>
+        <p class="gm-note">{t("With a key, Origami signs and encrypts mail to people whose key it knows, and opens mail encrypted to you. It learns people's keys from their mail (Autocrypt) or from a file.")}</p>
         {(accounts.is_empty()).then(|| view! { <p class="gm-note">{t("Save an account first.")}</p> })}
         <ul class="gm-list-plain gm-pgp">
             {accounts

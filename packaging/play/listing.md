@@ -4,7 +4,7 @@
 
 **App name** (30 characters at most)
 
-glassmail
+Origami Mail
 
 **Short description** (80 characters at most)
 
@@ -12,7 +12,7 @@ Your mail in bold Material colour. POP3, IMAP, no ads, no tracking, open source.
 
 **Full description**
 
-glassmail is a mail app for your own mail accounts. It fetches your mail over POP3 or IMAP, keeps it on your phone, and sends through your account's own server. There is no glassmail account, no ads and no tracking.
+Origami is a mail app for your own mail accounts. It fetches your mail over POP3 or IMAP, keeps it on your phone, and sends through your account's own server. There is no Origami account, no ads and no tracking.
 
 What you get:
 
@@ -24,13 +24,13 @@ What you get:
 - Drafts saved while you type, attachments from your files
 - Material 3 Expressive design in light or dark, in English or Polish
 
-Gmail works with an app password over IMAP. glassmail is free software under the GNU AGPL 3.0; the source is on GitHub.
+Gmail works with an app password over IMAP. Origami is free software under the GNU AGPL 3.0; the source is on GitHub.
 
 ## Polski
 
 **Nazwa aplikacji**
 
-glassmail
+Origami Mail
 
 **Krótki opis** (najwyżej 80 znaków)
 
@@ -38,7 +38,7 @@ Poczta w kolorach Material. POP3, IMAP, bez reklam i śledzenia, otwarty kod.
 
 **Pełny opis**
 
-glassmail to aplikacja do poczty z twoich własnych kont. Pobiera pocztę przez POP3 albo IMAP, trzyma ją na telefonie i wysyła przez serwer twojego konta. Nie ma konta glassmail, reklam ani śledzenia.
+Origami to aplikacja do poczty z twoich własnych kont. Pobiera pocztę przez POP3 albo IMAP, trzyma ją na telefonie i wysyła przez serwer twojego konta. Nie ma konta Origami, reklam ani śledzenia.
 
 Co dostajesz:
 
@@ -50,15 +50,15 @@ Co dostajesz:
 - Szkice zapisywane w trakcie pisania, załączniki z twoich plików
 - Wygląd Material 3 Expressive, jasny albo ciemny, po polsku albo po angielsku
 
-Gmail działa przez IMAP z hasłem do aplikacji. glassmail to wolne oprogramowanie na licencji GNU AGPL 3.0, a kod jest na GitHubie.
+Gmail działa przez IMAP z hasłem do aplikacji. Origami to wolne oprogramowanie na licencji GNU AGPL 3.0, a kod jest na GitHubie.
 
 ## Data safety form
 
 - Data collected: none.
 - Data shared: none.
 - Data is encrypted in transit: yes (TLS to the user's own mail servers).
-- Users can request data deletion: not applicable, nothing is collected; on Android, uninstalling removes everything glassmail stored on the device.
-- Privacy policy URL: the `PRIVACY.md` page of the public repository (for example https://github.com/qwerpik/glassmail/blob/main/PRIVACY.md).
+- Users can request data deletion: not applicable, nothing is collected; on Android, uninstalling removes everything Origami stored on the device.
+- Privacy policy URL: the `PRIVACY.md` page of the public repository (for example https://github.com/qwerpik/origami/blob/main/PRIVACY.md).
 
 ## Category and tags
 

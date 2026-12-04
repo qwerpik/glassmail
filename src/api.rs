@@ -150,7 +150,7 @@ pub struct Account {
     #[serde(default = "sync_by_default")]
     pub sync_to_server: bool,
     pub check_minutes: u32,
-    /// Its mail folder in glassmail's data; set by the backend for new accounts.
+    /// Its mail folder in Origami's data; set by the backend for new accounts.
     #[serde(default)]
     pub store: String,
     #[serde(default)]

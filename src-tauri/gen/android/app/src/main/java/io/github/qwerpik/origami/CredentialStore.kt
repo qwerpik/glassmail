@@ -1,4 +1,4 @@
-package io.github.qwerpik.glassmail
+package io.github.qwerpik.origami
 
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
@@ -13,7 +13,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 internal object CredentialStore {
-    private const val KEY_ALIAS = "glassmail-passwords"
+    private const val KEY_ALIAS = "origami-passwords"
     private const val CIPHER_NAME = "AES/GCM/NoPadding"
 
     private fun keyStore() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

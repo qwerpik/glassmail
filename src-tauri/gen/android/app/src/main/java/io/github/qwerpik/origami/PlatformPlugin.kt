@@ -1,4 +1,4 @@
-package io.github.qwerpik.glassmail
+package io.github.qwerpik.origami
 
 import android.app.Activity
 import android.content.Intent

@@ -3,16 +3,16 @@
     "linux": {
       "appimage": {
         "files": {
-          "/usr/share/icons/hicolor/scalable/apps/glassmail.svg": "../design/icon.svg",
-          "/usr/share/doc/glassmail/OFL-GoogleSansFlex.txt": "../public/fonts/OFL.txt"
+          "/usr/share/icons/hicolor/scalable/apps/origami.svg": "../design/icon.svg",
+          "/usr/share/doc/origami/OFL-GoogleSansFlex.txt": "../public/fonts/OFL.txt"
         }
       },
       "deb": {
-        "desktopTemplate": "../packaging/glassmail.desktop",
+        "desktopTemplate": "../packaging/origami.desktop",
         "section": "mail",
         "files": {
-          "/usr/share/icons/hicolor/scalable/apps/glassmail.svg": "../design/icon.svg",
-          "/usr/share/doc/glassmail/OFL-GoogleSansFlex.txt": "../public/fonts/OFL.txt"
+          "/usr/share/icons/hicolor/scalable/apps/origami.svg": "../design/icon.svg",
+          "/usr/share/doc/origami/OFL-GoogleSansFlex.txt": "../public/fonts/OFL.txt"
         }
       }
     }

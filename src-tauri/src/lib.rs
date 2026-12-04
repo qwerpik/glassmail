@@ -31,7 +31,7 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
-/// Attachments glassmail won't open itself: things that run. They can still be saved.
+/// Attachments Origami won't open itself: things that run. They can still be saved.
 const PROGRAMS: &[&str] = &[
     "appimage", "bat", "bin", "cmd", "com", "deb", "desktop", "exe", "flatpakref", "jar", "js", "msi", "pl", "ps1", "py",
     "rb", "rpm", "run", "scr", "sh", "vbs",
@@ -320,7 +320,7 @@ async fn open_attachment(app: AppHandle, account: String, folder: String, id: St
         #[cfg(target_os = "android")]
         let is_program = is_program || ext == "apk";
         if is_program {
-            return Err(format!("glassmail doesn't open programs from mail (.{ext}). Save it if you trust the sender."));
+            return Err(format!("Origami doesn't open programs from mail (.{ext}). Save it if you trust the sender."));
         }
         let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or_default();
         let dir = config::cache_dir().join("attachments").join(stamp.to_string());
@@ -650,7 +650,7 @@ async fn desktop() -> Result<desktop::Desktop, String> {
 }
 
 /// A password just typed, else the one Evolution saved for the account,
-/// else the one glassmail already keeps for this address.
+/// else the one Origami already keeps for this address.
 fn password_for(typed: Option<String>, evolution: Option<&str>, address: &str) -> Result<String, String> {
     match (typed.filter(|p| !p.is_empty()), evolution) {
         (Some(p), _) => Ok(p),
@@ -693,7 +693,7 @@ fn checker(app: AppHandle, wake: mpsc::Receiver<CheckRequest>) {
             .iter()
             .filter(|a| forced || a.id.is_some_and(|id| requested.contains(&id)) || last.get(&a.id).is_none_or(|t| t.elapsed() >= Duration::from_secs(u64::from(a.check_minutes.max(1)) * 60)))
             .collect();
-        // GLASSMAIL_MAILDIR reads a Maildir as it is; GLASSMAIL_OFFLINE never fetches (demos, tests).
+        // ORIGAMI_MAILDIR reads a Maildir as it is; ORIGAMI_OFFLINE never fetches (demos, tests).
         let offline = crate::config::env("MAILDIR").is_some() || crate::config::env("OFFLINE").is_some();
         if !due.is_empty() && !offline
             && let Some(_guard) = fetch::try_lock_check()
@@ -743,7 +743,7 @@ fn notify(app: &AppHandle, new: &[String]) {
         many if config::polish() => format!("Nowe wiadomości: {}", many.len()),
         many => format!("{} new messages", many.len()),
     };
-    let _ = app.notification().builder().title("glassmail").body(body).show();
+    let _ = app.notification().builder().title("Origami").body(body).show();
 }
 
 #[cfg(target_os = "android")]

@@ -1,4 +1,4 @@
-package io.github.qwerpik.glassmail
+package io.github.qwerpik.origami
 
 import android.content.Context
 import androidx.work.Constraints
@@ -9,7 +9,7 @@ import androidx.work.WorkManager
 import java.util.concurrent.TimeUnit
 
 internal object MailCheckScheduler {
-    private const val WORK_NAME = "glassmail-background-check"
+    private const val WORK_NAME = "origami-background-check"
     private const val MIN_INTERVAL_MINUTES = 15L
 
     fun sync(context: Context, enabled: Boolean, intervalMinutes: Long) {

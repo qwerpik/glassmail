@@ -10,7 +10,7 @@ pub enum Pane {
     Message,
 }
 
-const COMPOSE: &str = "glassmail-compose";
+const COMPOSE: &str = "origami-compose";
 
 #[derive(Clone, Copy)]
 pub struct Navigation {
@@ -28,8 +28,8 @@ impl Navigation {
             let state = event.state().as_string();
             match state.as_deref() {
                 Some(COMPOSE) => return,
-                Some("glassmail-folders") => nav.pane.set(Pane::Folders),
-                Some("glassmail-message") => nav.pane.set(Pane::Message),
+                Some("origami-folders") => nav.pane.set(Pane::Folders),
+                Some("origami-message") => nav.pane.set(Pane::Message),
                 _ => nav.pane.set(Pane::List),
             }
             if composing() {
@@ -51,8 +51,8 @@ impl Navigation {
         self.pane.set(pane);
         let state = match pane {
             Pane::List => JsValue::NULL,
-            Pane::Folders => JsValue::from_str("glassmail-folders"),
-            Pane::Message => JsValue::from_str("glassmail-message"),
+            Pane::Folders => JsValue::from_str("origami-folders"),
+            Pane::Message => JsValue::from_str("origami-message"),
         };
         if let Ok(history) = window().history() {
             let _ = history.push_state_with_url(&state, "", None);

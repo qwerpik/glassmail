@@ -2307,63 +2307,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "glassmail"
-version = "0.7.0"
-dependencies = [
- "base64 0.22.1",
- "chrono",
- "dirs 6.0.0",
- "dom_query",
- "hickory-resolver",
- "imap",
- "imap-proto",
- "jni 0.22.4",
- "keyring",
- "lettre",
- "mail-parser",
- "material-colors",
- "mime_guess",
- "ndk-context",
- "notify",
- "percent-encoding",
- "pgp",
- "rand 0.8.8",
- "reqwest",
- "roxmltree",
- "rustix",
- "rustls",
- "rustls-platform-verifier",
- "secret-service",
- "serde",
- "serde_json",
- "tantivy",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-fs",
- "tauri-plugin-notification",
- "tauri-plugin-opener",
- "tempfile",
- "tokio",
- "toml 0.8.2",
- "uuid",
-]
-
-[[package]]
-name = "glassmail-ui"
-version = "0.7.0"
-dependencies = [
- "console_error_panic_hook",
- "js-sys",
- "leptos",
- "serde",
- "serde-wasm-bindgen",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
-]
-
-[[package]]
 name = "glib"
 version = "0.18.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4447,6 +4390,63 @@ checksum = "9aa2b01e1d916879f73a53d01d1d6cee68adbb31d6d9177a8cfce093cced1d50"
 dependencies = [
  "futures-core",
  "pin-project-lite",
+]
+
+[[package]]
+name = "origami"
+version = "0.7.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "dirs 6.0.0",
+ "dom_query",
+ "hickory-resolver",
+ "imap",
+ "imap-proto",
+ "jni 0.22.4",
+ "keyring",
+ "lettre",
+ "mail-parser",
+ "material-colors",
+ "mime_guess",
+ "ndk-context",
+ "notify",
+ "percent-encoding",
+ "pgp",
+ "rand 0.8.8",
+ "reqwest",
+ "roxmltree",
+ "rustix",
+ "rustls",
+ "rustls-platform-verifier",
+ "secret-service",
+ "serde",
+ "serde_json",
+ "tantivy",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-fs",
+ "tauri-plugin-notification",
+ "tauri-plugin-opener",
+ "tempfile",
+ "tokio",
+ "toml 0.8.2",
+ "uuid",
+]
+
+[[package]]
+name = "origami-ui"
+version = "0.7.0"
+dependencies = [
+ "console_error_panic_hook",
+ "js-sys",
+ "leptos",
+ "serde",
+ "serde-wasm-bindgen",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]

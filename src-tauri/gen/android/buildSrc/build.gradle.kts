@@ -6,7 +6,7 @@ gradlePlugin {
     plugins {
         create("pluginsForCoolKids") {
             id = "rust"
-            implementationClass = "io.github.qwerpik.glassmail.kotlin.RustPlugin"
+            implementationClass = "io.github.qwerpik.origami.kotlin.RustPlugin"
         }
     }
 }

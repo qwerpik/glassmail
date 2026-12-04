@@ -1,43 +1,43 @@
-# Builds glassmail from its git repository.
+# Builds origami from its git repository.
 # makepkg -si in this folder installs it like any other Arch package.
-pkgname=glassmail-git
+pkgname=origami-git
 pkgver=0.7.0
 pkgrel=1
 pkgdesc="A mail client in Material 3 Expressive (POP3, IMAP, SMTP, Maildir)"
 arch=('x86_64')
-url="https://github.com/qwerpik/glassmail"
+url="https://github.com/qwerpik/origami"
 license=('custom')
 depends=('webkit2gtk-4.1' 'gtk3' 'libsecret' 'dbus' 'hicolor-icon-theme')
 makedepends=('git' 'rustup' 'npm' 'trunk' 'librsvg')
-provides=('glassmail')
-conflicts=('glassmail')
-source=("glassmail::git+https://github.com/qwerpik/glassmail.git")
+provides=('origami')
+conflicts=('origami')
+source=("origami::git+https://github.com/qwerpik/origami.git")
 sha256sums=('SKIP')
 options=('!lto')
 
 pkgver() {
-  cd glassmail
+  cd origami
   printf "%s.r%s.%s" "$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
 }
 
 prepare() {
-  cd glassmail
+  cd origami
   rustup target add wasm32-unknown-unknown
 }
 
 build() {
-  cd glassmail
+  cd origami
   npx -y @tauri-apps/cli@2.12.4 build --no-bundle
 }
 
 package() {
-  cd glassmail
-  install -Dm755 target/release/glassmail "$pkgdir/usr/bin/glassmail"
-  install -Dm644 packaging/glassmail.desktop "$pkgdir/usr/share/applications/glassmail.desktop"
-  install -Dm644 design/icon.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/glassmail.svg"
+  cd origami
+  install -Dm755 target/release/origami "$pkgdir/usr/bin/origami"
+  install -Dm644 packaging/origami.desktop "$pkgdir/usr/share/applications/origami.desktop"
+  install -Dm644 design/icon.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/origami.svg"
   for size in 32 64 128 256 512; do
     install -d "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps"
-    rsvg-convert -w "$size" -h "$size" design/icon.svg -o "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/glassmail.png"
+    rsvg-convert -w "$size" -h "$size" design/icon.svg -o "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/origami.png"
   done
   install -Dm644 public/fonts/OFL.txt "$pkgdir/usr/share/licenses/$pkgname/OFL-GoogleSansFlex.txt"
 }

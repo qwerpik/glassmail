@@ -1,5 +1,5 @@
 //! Finding mail other apps already have (Evolution accounts and stores,
-//! Thunderbird profiles) and copying it into glassmail's own Maildir once.
+//! Thunderbird profiles) and copying it into Origami's own Maildir once.
 //! Copies of a message already there are skipped.
 
 use std::{
@@ -128,7 +128,7 @@ pub fn import(account: &Account, ids: &[String]) -> Result<Imported, String> {
     Ok(done)
 }
 
-/// Stops Evolution from fetching an account glassmail now fetches, by
+/// Stops Evolution from fetching an account Origami now fetches, by
 /// disabling it in Evolution's own settings (Evolution can turn it back on).
 pub fn disable_evolution(source: &str) -> Result<(), String> {
     if source.is_empty() || !source.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
@@ -182,7 +182,7 @@ fn evolution_accounts(sources: &Path) -> Vec<FoundAccount> {
             let security = match get(src, "Security", "Method").as_str() {
                 "ssl-on-alternate-port" => Security::Tls,
                 "starttls-on-standard-port" => Security::Starttls,
-                _ => return None, // glassmail only speaks encrypted POP
+                _ => return None, // Origami only speaks encrypted POP
             };
             let identity = all.get(&get(src, "Mail Account", "IdentityUid"));
             let address = identity.map(|i| get(i, "Mail Identity", "Address")).filter(|a| !a.is_empty())

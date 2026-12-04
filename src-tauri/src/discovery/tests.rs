@@ -74,9 +74,9 @@ async fn proton_names_skip_discovery() {
 #[tokio::test]
 #[ignore = "requires local GreenMail over TLS and scratch directories, see README"]
 async fn easy_setup_round_trip() {
-    const ADDRESS: &str = "glassmail@example.test";
-    const PASSWORD: &str = "glassmail-fixture";
-    for key in ["GLASSMAIL_CONFIG_DIR", "GLASSMAIL_DATA_DIR"] {
+    const ADDRESS: &str = "origami@example.test";
+    const PASSWORD: &str = "origami-fixture";
+    for key in ["ORIGAMI_CONFIG_DIR", "ORIGAMI_DATA_DIR"] {
         let path = std::env::var_os(key).expect("set up scratch directories first");
         assert!(std::path::Path::new(&path).starts_with(std::env::temp_dir()));
     }
@@ -87,8 +87,8 @@ async fn easy_setup_round_trip() {
             .unwrap()
     };
     let source = || Source::Local {
-        imaps: test_port("GLASSMAIL_TEST_IMAPS_PORT"),
-        smtps: test_port("GLASSMAIL_TEST_SMTPS_PORT"),
+        imaps: test_port("ORIGAMI_TEST_IMAPS_PORT"),
+        smtps: test_port("ORIGAMI_TEST_SMTPS_PORT"),
     };
     let rejected = discover_from(ADDRESS, "Test".into(), "wrong".into(), |_| {}, source()).await;
     assert!(matches!(rejected, Err(Failure::Password)));

@@ -1,6 +1,6 @@
 [package]
-name = "glassmail-ui"
-description = "glassmail interface (Leptos, runs in the Tauri webview)"
+name = "origami-ui"
+description = "origami interface (Leptos, runs in the Tauri webview)"
 version = "0.7.0"
 license = "AGPL-3.0-only"
 edition = "2024"

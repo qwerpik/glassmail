@@ -21,8 +21,8 @@
 #-renamesourcefileattribute SourceFile
 
 # The Android plugin and background mail check classes are invoked through JNI/reflection.
--keep class io.github.qwerpik.glassmail.PlatformPlugin { *; }
--keep class io.github.qwerpik.glassmail.PlatformPlugin$* { *; }
--keep class io.github.qwerpik.glassmail.CredentialStore { *; }
--keep class io.github.qwerpik.glassmail.MailCheckBridge { *; }
--keep class io.github.qwerpik.glassmail.MailCheckWorker { *; }
+-keep class io.github.qwerpik.origami.PlatformPlugin { *; }
+-keep class io.github.qwerpik.origami.PlatformPlugin$* { *; }
+-keep class io.github.qwerpik.origami.CredentialStore { *; }
+-keep class io.github.qwerpik.origami.MailCheckBridge { *; }
+-keep class io.github.qwerpik.origami.MailCheckWorker { *; }

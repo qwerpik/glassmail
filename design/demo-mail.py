@@ -5,7 +5,7 @@ HTML mail, attachments, flags. Nothing here is anyone's real mail.
     design/demo-mail.py OUT_DIR [en|pl]
 
 OUT_DIR gets `config/config.toml` and `data/mail`, `data/mail-work`; run
-glassmail with GLASSMAIL_CONFIG_DIR=OUT_DIR/config GLASSMAIL_DATA_DIR=OUT_DIR/data.
+origami with ORIGAMI_CONFIG_DIR=OUT_DIR/config ORIGAMI_DATA_DIR=OUT_DIR/data.
 The addresses use example.org domains and hosts that don't exist, so the
 app never fetches or sends anything.
 """

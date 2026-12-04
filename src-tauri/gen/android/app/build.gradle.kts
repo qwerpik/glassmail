@@ -15,10 +15,10 @@ val tauriProperties = Properties().apply {
 }
 
 val signingKeys = mapOf(
-    "storeFile" to "GLASSMAIL_KEYSTORE",
-    "storePassword" to "GLASSMAIL_KEYSTORE_PASSWORD",
-    "keyAlias" to "GLASSMAIL_KEY_ALIAS",
-    "keyPassword" to "GLASSMAIL_KEY_PASSWORD",
+    "storeFile" to "ORIGAMI_KEYSTORE",
+    "storePassword" to "ORIGAMI_KEYSTORE_PASSWORD",
+    "keyAlias" to "ORIGAMI_KEY_ALIAS",
+    "keyPassword" to "ORIGAMI_KEY_PASSWORD",
 )
 val signingFile = rootProject.file("keystore.properties")
 val signingEnvironment = signingKeys.mapValues { (_, env) ->
@@ -34,16 +34,16 @@ val signing = when {
 }
 if (signing != null) {
     val missing = signing.filterValues { it == null }.keys
-    require(missing.isEmpty()) { "Incomplete glassmail release signing configuration: missing $missing" }
+    require(missing.isEmpty()) { "Incomplete origami release signing configuration: missing $missing" }
 }
 
 android {
     compileSdk = 36
     ndkVersion = "28.2.13676358"
-    namespace = "io.github.qwerpik.glassmail"
+    namespace = "io.github.qwerpik.origami"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
-        applicationId = "io.github.qwerpik.glassmail"
+        applicationId = "io.github.qwerpik.origami"
         minSdk = 24
         targetSdk = 36
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "7000").toInt()

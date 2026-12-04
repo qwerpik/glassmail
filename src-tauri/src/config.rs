@@ -1,6 +1,6 @@
-//! Settings in `~/.config/glassmail/config.toml`, so they can live in dotfiles.
-//! Mail fetched by glassmail goes to `~/.local/share/glassmail/mail`.
-//! `GLASSMAIL_CONFIG_DIR` and `GLASSMAIL_DATA_DIR` move both (tests use them).
+//! Settings in `~/.config/origami/config.toml`, so they can live in dotfiles.
+//! Mail fetched by Origami goes to `~/.local/share/origami/mail`.
+//! `ORIGAMI_CONFIG_DIR` and `ORIGAMI_DATA_DIR` move both (tests use them).
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -38,7 +38,7 @@ pub fn init_dirs_from_paths(config: PathBuf, data: PathBuf, cache: PathBuf) {
 
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Config {
-    /// The accounts glassmail fetches mail for, in sidebar order.
+    /// The accounts Origami fetches mail for, in sidebar order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub accounts: Vec<Account>,
     /// Before v0.6 there was one account here; it moves into `accounts` on load.
@@ -195,7 +195,7 @@ pub fn set_webview_language_if_unset(polish: bool) {
     }
 }
 
-/// Whether the interface (and what glassmail writes into mail) is in Polish.
+/// Whether the interface (and what Origami writes into mail) is in Polish.
 pub fn polish() -> bool {
     get().map_or(Language::Auto, |c| c.look.language).polish()
 }
@@ -315,12 +315,12 @@ pub const NAME: &str = "origami";
 /// draft headers under this name are still read, and the folders move over.
 pub const OLD_NAME: &str = concat!("glass", "mail");
 
-/// `ORIGAMI_<name>`, or the old `GLASSMAIL_<name>`.
+/// `ORIGAMI_<name>`, or the old `ORIGAMI_<name>`.
 pub fn env(name: &str) -> Option<std::ffi::OsString> {
     std::env::var_os(format!("{}_{name}", NAME.to_uppercase())).or_else(|| std::env::var_os(format!("{}_{name}", OLD_NAME.to_uppercase())))
 }
 
-/// `base/origami`. Only once, the first time it's asked for: a `base/glassmail`
+/// `base/origami`. Only once, the first time it's asked for: a `base/origami`
 /// from before the rename becomes it (renamed, so nothing is copied). If that
 /// can't be done the old folder stays in use, so nothing is ever lost.
 #[cfg(not(mobile))]
@@ -437,7 +437,7 @@ fn load(path: &Path, data: &Path) -> Result<Config, String> {
 
 impl Config {
     /// Moves a pre-v0.6 `[account]` into `accounts` and fills in sending
-    /// servers nobody set, so the rest of glassmail sees one shape.
+    /// servers nobody set, so the rest of Origami sees one shape.
     fn tidy(&mut self) {
         if let Some(old) = self.account.take()
             && !self.accounts.iter().any(|a| a.address == old.address)

@@ -1,4 +1,4 @@
-package io.github.qwerpik.glassmail
+package io.github.qwerpik.origami
 
 import android.Manifest
 import android.app.NotificationChannel
@@ -21,7 +21,7 @@ import java.util.Locale
 
 internal object MailCheckBridge {
     init {
-        System.loadLibrary("glassmail_lib")
+        System.loadLibrary("origami_lib")
     }
 
     @JvmStatic
@@ -100,7 +100,7 @@ class MailCheckWorker(
 
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("glassmail")
+            .setContentTitle("Origami")
             .setContentText(body)
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)

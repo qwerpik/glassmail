@@ -40,7 +40,7 @@ use crate::{
 pub struct Seal {
     /// It came encrypted and was opened with one of your keys.
     pub encrypted: bool,
-    /// `valid`: signed by the key glassmail knows for the sender; `invalid`:
+    /// `valid`: signed by the key Origami knows for the sender; `invalid`:
     /// the signature doesn't match; `unknown`: signed, but the sender's key
     /// isn't known yet; empty: not signed.
     pub signature: String,
@@ -243,7 +243,7 @@ fn random_passphrase() -> String {
 
 // ── Other people's keys ────────────────────────────────────────────────
 
-/// Keys glassmail knows for other people.
+/// Keys Origami knows for other people.
 pub fn people() -> Result<Vec<KeyInfo>, String> {
     with_people(|p| {
         p.iter()
@@ -321,7 +321,7 @@ fn key_for(address: &str) -> Option<SignedPublicKey> {
     parse_public(text.as_bytes()).ok()
 }
 
-/// The addresses among `recipients` glassmail has no key for.
+/// The addresses among `recipients` Origami has no key for.
 pub fn missing(recipients: &[String]) -> Vec<String> {
     recipients.iter().filter(|r| key_for(r).is_none()).cloned().collect()
 }
@@ -580,7 +580,7 @@ mod tests {
         assert!(!verify_any(&plain, &bob.to_public_key()));
     }
 
-    /// The message glassmail sends (PGP/MIME, as send.rs builds it) opens for
+    /// The message Origami sends (PGP/MIME, as send.rs builds it) opens for
     /// the recipient, with the signature checked against the sender's key.
     #[test]
     fn pgp_mime_round_trip() {
@@ -611,7 +611,7 @@ mod tests {
     }
 
     /// Messages both ways with GnuPG, in a throwaway GNUPGHOME:
-    /// `cargo test -p glassmail --lib openpgp::tests::interop_with_gnupg -- --ignored`.
+    /// `cargo test -p origami --lib openpgp::tests::interop_with_gnupg -- --ignored`.
     #[test]
     #[ignore = "needs gpg"]
     fn interop_with_gnupg() {
@@ -638,14 +638,14 @@ mod tests {
         let alice_pub = armor(&alice.to_public_key()).unwrap();
         assert!(gpg(&["--import"], alice_pub.as_bytes()).0);
 
-        // glassmail → GnuPG: opens, and the signature is Alice's.
+        // Origami → GnuPG: opens, and the signature is Alice's.
         let armored = encrypt_with(&alice, Password::from(alice_pass.as_str()), &[gina], b"hello gina").unwrap();
         let (ok, plain, log) = gpg(&["--decrypt"], armored.as_bytes());
         assert!(ok, "{log}");
         assert_eq!(plain, b"hello gina");
         assert!(log.contains("Good signature"), "{log}");
 
-        // GnuPG → glassmail: opens with Alice's key, signed by Gina.
+        // GnuPG → Origami: opens with Alice's key, signed by Gina.
         let (ok, cipher, log) = gpg(&["--armor", "--trust-model", "always", "--sign", "--encrypt", "-r", "alice@x.org", "-u", "gina@g.org"], b"hi alice");
         assert!(ok, "{log}");
         let gina = parse_public(&gina_pub).unwrap();

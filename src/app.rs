@@ -19,7 +19,7 @@ use crate::{icons, search, tour};
 /// How often to re-read the folders and pick up a changed desktop theme.
 const REFRESH: Duration = Duration::from_secs(60);
 /// Where v0.2 kept trusted picture senders; moved into config.toml on start.
-const OLD_PICTURE_SENDERS: &str = "glassmail.pictures.senders";
+const OLD_PICTURE_SENDERS: &str = "origami.pictures.senders";
 /// "Mark as read after a few seconds".
 const READ_DELAY: Duration = Duration::from_secs(3);
 const TOAST_FOR: Duration = Duration::from_secs(6);
@@ -279,7 +279,7 @@ fn problem(message: String) -> impl IntoView {
     view! {
         <div class="gm-onboard">
             <section class="gm-card" role="alert">
-                <h2>{t("glassmail can’t start")}</h2>
+                <h2>{t("Origami can’t start")}</h2>
                 <p>{message}</p>
             </section>
         </div>
@@ -1784,7 +1784,7 @@ fn row(i: usize, r: Row, selected: RwSignal<Option<Sel>>, open: impl Fn(&Row) + 
 /// "Encrypted" and the signature's verdict, next to who a message is from.
 fn seal_chips(seal: &api::Seal) -> impl IntoView + use<> {
     let signature = match seal.signature.as_str() {
-        "valid" => Some(("is-valid", t("Signature checked"), t("Signed with the key glassmail knows for this sender"))),
+        "valid" => Some(("is-valid", t("Signature checked"), t("Signed with the key Origami knows for this sender"))),
         "invalid" => Some(("is-invalid", t("Signature doesn’t match"), t("The message changed after it was signed, or someone else signed it"))),
         "unknown" => Some(("", t("Signed"), t("Signed, but the sender’s key isn’t known here yet, or uses an outdated method"))),
         _ => None,

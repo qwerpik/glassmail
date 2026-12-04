@@ -1,8 +1,9 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "glassmail",
+  "productName": "Origami",
+  "mainBinaryName": "origami",
   "version": "0.7.0",
-  "identifier": "io.github.qwerpik.glassmail",
+  "identifier": "io.github.qwerpik.origami",
   "build": {
     "beforeDevCommand": "trunk serve",
     "devUrl": "http://localhost:1420",
@@ -13,7 +14,7 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "glassmail",
+        "title": "Origami",
         "width": 1240,
         "height": 800,
         "minWidth": 900,

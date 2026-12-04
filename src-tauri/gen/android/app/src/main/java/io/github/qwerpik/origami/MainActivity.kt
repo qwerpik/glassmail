@@ -1,4 +1,4 @@
-package io.github.qwerpik.glassmail
+package io.github.qwerpik.origami
 
 import android.os.Bundle
 import android.view.ViewGroup

@@ -1,4 +1,4 @@
-package io.github.qwerpik.glassmail.kotlin
+package io.github.qwerpik.origami.kotlin
 
 import java.io.File
 import org.apache.tools.ant.taskdefs.condition.Os
@@ -57,7 +57,7 @@ abstract class BuildTask : DefaultTask() {
         val rootDirRel = rootDirRel ?: throw GradleException("rootDirRel cannot be null")
         val target = target ?: throw GradleException("target cannot be null")
         val release = release ?: throw GradleException("release cannot be null")
-        // glassmail's frontend is a Cargo/Trunk project without package.json.
+        // origami's frontend is a Cargo/Trunk project without package.json.
         val args = listOf("exec", "--yes", "--package=@tauri-apps/cli@2.12.4", "--", "tauri", "android", "android-studio-script")
 
         execOperations.exec {

@@ -27,14 +27,14 @@ jobs:
         with:
           tool: trunk@0.22.1
       - name: Clippy (interface)
-        run: cargo clippy -p glassmail-ui --target wasm32-unknown-unknown -- -D warnings
+        run: cargo clippy -p origami-ui --target wasm32-unknown-unknown -- -D warnings
       - name: Clippy (app)
-        run: cargo clippy -p glassmail --all-targets -- -D warnings
+        run: cargo clippy -p origami --all-targets -- -D warnings
       - name: Tests
-        run: cargo test -p glassmail
+        run: cargo test -p origami
       - name: Release build
         run: npx -y @tauri-apps/cli@2.12.4 build --no-bundle
       - uses: actions/upload-artifact@v4
         with:
-          name: glassmail-linux-x86_64
-          path: target/release/glassmail
+          name: origami-linux-x86_64
+          path: target/release/origami

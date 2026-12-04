@@ -12,7 +12,7 @@ use std::{
 use crate::api::Language;
 
 static POLISH: AtomicBool = AtomicBool::new(false);
-const STORED: &str = "glassmail-language";
+const STORED: &str = "origami-language";
 
 /// Picks the language before anything is drawn.
 pub fn init() {
@@ -252,7 +252,7 @@ fn pl(en: &str) -> Option<&'static str> {
         "Good morning" => "Dzień dobry",
         "Good afternoon" => "Dzień dobry",
         "Good evening" => "Dobry wieczór",
-        "glassmail can’t start" => "glassmail nie może się uruchomić",
+        "Origami can’t start" => "Origami nie może się uruchomić",
         "Folders" => "Foldery",
         "New message" => "Nowa wiadomość",
         "New message ({})" => "Nowa wiadomość ({})",
@@ -338,8 +338,8 @@ fn pl(en: &str) -> Option<&'static str> {
         " replies, " => " odpowiada, ",
         " archives, " => " archiwizuje, ",
         " opens Settings." => " otwiera Ustawienia.",
-        "This message is encrypted with OpenPGP. glassmail can’t open encrypted mail yet." => {
-            "Ta wiadomość jest zaszyfrowana OpenPGP. glassmail jeszcze nie otwiera zaszyfrowanej poczty."
+        "This message is encrypted with OpenPGP. Origami can’t open encrypted mail yet." => {
+            "Ta wiadomość jest zaszyfrowana OpenPGP. Origami jeszcze nie otwiera zaszyfrowanej poczty."
         }
         "This message has no text" => "Ta wiadomość nie ma tekstu",
         "to " => "do ",
@@ -359,7 +359,7 @@ fn pl(en: &str) -> Option<&'static str> {
         "Writing" => "Pisanie",
         "Pictures" => "Obrazy",
         "Keys" => "Skróty",
-        "glassmail reads this Maildir and doesn’t fetch mail itself:" => "glassmail czyta ten Maildir i sam nie pobiera poczty:",
+        "Origami reads this Maildir and doesn’t fetch mail itself:" => "Origami czyta ten Maildir i sam nie pobiera poczty:",
         "Maildir folder" => "Folder Maildir",
         "Add an account to fetch and send mail" => "Dodaj konto, żeby pobierać i wysyłać pocztę",
         "Connecting…" => "Łączenie…",
@@ -391,7 +391,7 @@ fn pl(en: &str) -> Option<&'static str> {
         "Check connection" => "Sprawdź połączenie",
         "Remove this account" => "Usuń to konto",
         "Removing an account stops fetching and sending for it. Its mail stays on this computer." => {
-            "Po usunięciu konta glassmail przestaje pobierać i wysyłać dla niego pocztę. Poczta zostaje na tym komputerze."
+            "Po usunięciu konta Origami przestaje pobierać i wysyłać dla niego pocztę. Poczta zostaje na tym komputerze."
         }
         "Like my desktop" => "Jak mój pulpit",
         "Light" => "Jasny",
@@ -491,18 +491,18 @@ fn pl(en: &str) -> Option<&'static str> {
         "Sending user name" => "Nazwa użytkownika przy wysyłaniu",
         "Check your email address and try again." => "Sprawdź adres e-mail i spróbuj ponownie.",
         "That password didn’t work" => "To hasło nie zadziałało",
-        "glassmail couldn’t find your mail server. Ask your provider for its settings, or use Advanced setup." => {
-            "glassmail nie znalazł serwera poczty. Poproś dostawcę poczty o ustawienia albo otwórz konfigurację zaawansowaną."
+        "Origami couldn’t find your mail server. Ask your provider for its settings, or use Advanced setup." => {
+            "Origami nie znalazł serwera poczty. Poproś dostawcę poczty o ustawienia albo otwórz konfigurację zaawansowaną."
         }
-        "glassmail couldn’t connect to your mail server. Try again in a moment." => {
-            "glassmail nie połączył się z serwerem poczty. Spróbuj za chwilę."
+        "Origami couldn’t connect to your mail server. Try again in a moment." => {
+            "Origami nie połączył się z serwerem poczty. Spróbuj za chwilę."
         }
-        "To use Proton Mail with glassmail, set up Proton Mail Bridge first, then use Advanced setup." => {
-            "Aby używać poczty Proton Mail w glassmail, skonfiguruj najpierw Proton Mail Bridge, a potem otwórz konfigurację zaawansowaną."
+        "To use Proton Mail with Origami, set up Proton Mail Bridge first, then use Advanced setup." => {
+            "Aby używać poczty Proton Mail w Origami, skonfiguruj najpierw Proton Mail Bridge, a potem otwórz konfigurację zaawansowaną."
         }
         "Get Proton Mail Bridge" => "Pobierz Proton Mail Bridge",
-        "Turn on 2-Step Verification in your Google account, then create an app password for glassmail." => {
-            "Włącz weryfikację dwuetapową na koncie Google, a potem utwórz hasło do aplikacji glassmail."
+        "Turn on 2-Step Verification in your Google account, then create an app password for origami." => {
+            "Włącz weryfikację dwuetapową na koncie Google, a potem utwórz hasło do aplikacji origami."
         }
         "Open Sign-In and Security in your Apple Account and create an app-specific password." => {
             "Na koncie Apple otwórz „Logowanie i zabezpieczenia” i utwórz hasło do aplikacji."
@@ -514,8 +514,8 @@ fn pl(en: &str) -> Option<&'static str> {
         "If Microsoft offers app passwords for your account, turn on two-step verification, create an app password and paste it here." => {
             "Jeśli twoje konto Microsoft pozwala tworzyć hasła do aplikacji, włącz weryfikację dwuetapową, utwórz hasło i wklej je tutaj."
         }
-        "If that fails, your account may require Microsoft sign-in, which glassmail can’t use yet." => {
-            "Jeśli to nie pomoże, twoje konto może wymagać logowania przez Microsoft, którego glassmail jeszcze nie obsługuje."
+        "If that fails, your account may require Microsoft sign-in, which Origami can’t use yet." => {
+            "Jeśli to nie pomoże, twoje konto może wymagać logowania przez Microsoft, którego Origami jeszcze nie obsługuje."
         }
         "Open password settings" => "Otwórz ustawienia hasła",
         "Use {} from {}" => "Użyj konta {} z aplikacji {}",
@@ -556,8 +556,8 @@ fn pl(en: &str) -> Option<&'static str> {
         "POP3: download, then remove from the server after 14 days" => "POP3: pobiera, a po 14 dniach usuwa z serwera",
         "IMAP: keep mail in sync" => "IMAP: synchronizuje pocztę",
         "Read a mail folder" => "Czytaj folder poczty",
-        "glassmail reads a Maildir folder another app fills, without fetching mail itself. Messages you open are marked read there too." => {
-            "glassmail czyta folder Maildir, który zapełnia inny program, i sam nie pobiera poczty. Otwarte wiadomości są tam też oznaczane jako przeczytane."
+        "Origami reads a Maildir folder another app fills, without fetching mail itself. Messages you open are marked read there too." => {
+            "Origami czyta folder Maildir, który zapełnia inny program, i sam nie pobiera poczty. Otwarte wiadomości są tam też oznaczane jako przeczytane."
         }
         "Bring your old mail" => "Przenieś starą pocztę",
         "There’s no old mail to copy." => "Nie ma starej poczty do skopiowania.",
@@ -588,7 +588,7 @@ fn pl(en: &str) -> Option<&'static str> {
         "All set" => "Gotowe",
         "{} copied.{}" => "Skopiowano: {}.{}",
         " {} skipped because they were already there." => " Pominięto: {}, bo już tam były.",
-        "glassmail reads {}." => "glassmail czyta {}.",
+        "Origami reads {}." => "Origami czyta {}.",
         "Setup didn’t finish" => "Konfiguracja się nie udała",
         "Open my inbox" => "Otwórz skrzynkę",
         // The tour
@@ -630,7 +630,7 @@ fn pl(en: &str) -> Option<&'static str> {
         "No key for {}" => "Brak klucza dla {}",
         "Only you and the people it was sent to can read this" => "Przeczytać ją możesz tylko ty i jej odbiorcy",
         "Signature checked" => "Podpis sprawdzony",
-        "Signed with the key glassmail knows for this sender" => "Podpisana kluczem, który glassmail zna dla tego nadawcy",
+        "Signed with the key Origami knows for this sender" => "Podpisana kluczem, który Origami zna dla tego nadawcy",
         "Signature doesn’t match" => "Podpis się nie zgadza",
         "The message changed after it was signed, or someone else signed it" => "Wiadomość zmieniła się po podpisaniu albo podpisał ją ktoś inny",
         "Signed" => "Podpisana",
@@ -638,8 +638,8 @@ fn pl(en: &str) -> Option<&'static str> {
         "This message is encrypted to a key that isn’t on this device. Import your key in Settings, Encryption." => {
             "Ta wiadomość jest zaszyfrowana kluczem, którego nie ma na tym urządzeniu. Zaimportuj swój klucz w Ustawieniach, w zakładce Szyfrowanie."
         }
-        "With a key, glassmail signs and encrypts mail to people whose key it knows, and opens mail encrypted to you. It learns people's keys from their mail (Autocrypt) or from a file." => {
-            "Z kluczem glassmail podpisuje i szyfruje pocztę do osób, których klucz zna, i otwiera pocztę zaszyfrowaną do ciebie. Klucze innych poznaje z ich poczty (Autocrypt) albo z pliku."
+        "With a key, Origami signs and encrypts mail to people whose key it knows, and opens mail encrypted to you. It learns people's keys from their mail (Autocrypt) or from a file." => {
+            "Z kluczem Origami podpisuje i szyfruje pocztę do osób, których klucz zna, i otwiera pocztę zaszyfrowaną do ciebie. Klucze innych poznaje z ich poczty (Autocrypt) albo z pliku."
         }
         "Save an account first." => "Najpierw zapisz konto.",
         "No key yet" => "Brak klucza",

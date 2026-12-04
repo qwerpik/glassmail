@@ -1,4 +1,4 @@
-package io.github.qwerpik.glassmail.kotlin
+package io.github.qwerpik.origami.kotlin
 
 import com.android.build.api.dsl.ApplicationExtension
 import org.gradle.api.DefaultTask

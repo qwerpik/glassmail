@@ -9,11 +9,11 @@ fn account() -> Account {
     let mut account: Account = toml::from_str(
         r#"
         protocol = "imap"
-        address = "glassmail@localhost"
+        address = "origami@localhost"
         host = "127.0.0.1"
         port = 3143
         security = "tls"
-        username = "glassmail"
+        username = "Origami"
     "#,
     )
     .unwrap();
@@ -22,7 +22,7 @@ fn account() -> Account {
 }
 
 fn raw(id: &str) -> Vec<u8> {
-    format!("From: sender@localhost\r\nTo: glassmail@localhost\r\nMessage-ID: <{id}@localhost>\r\nSubject: fixture\r\n\r\nTest message.\r\n").into_bytes()
+    format!("From: sender@localhost\r\nTo: origami@localhost\r\nMessage-ID: <{id}@localhost>\r\nSubject: fixture\r\n\r\nTest message.\r\n").into_bytes()
 }
 
 fn entry(root: &Path, folder: &str, id: &str) -> Entry {
@@ -67,7 +67,7 @@ fn move_local(account: &Account, data: &Path, root: &Path, id: &str, from: &str,
 }
 
 fn connect() -> imap::Session<TcpStream> {
-    let port: u16 = std::env::var("GLASSMAIL_TEST_IMAP_PORT")
+    let port: u16 = std::env::var("ORIGAMI_TEST_IMAP_PORT")
         .expect("start the test GreenMail server first")
         .parse()
         .unwrap();
@@ -84,7 +84,7 @@ fn connect() -> imap::Session<TcpStream> {
             .any(|bytes| bytes == b"GreenMail")
     );
     client
-        .login("glassmail", "glassmail")
+        .login("Origami", "Origami")
         .unwrap_or_else(|(e, _)| panic!("{e}"))
 }
 
@@ -398,7 +398,7 @@ fn scripted(
     client.read_greeting().unwrap();
     (
         client
-            .login("glassmail", "glassmail")
+            .login("Origami", "Origami")
             .unwrap_or_else(|(e, _)| panic!("{e}")),
         output,
     )
