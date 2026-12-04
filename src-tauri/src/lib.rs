@@ -526,14 +526,22 @@ async fn openpgp_import_secret(account: String, path: String, passphrase: String
 
 /// Saves the public key to Downloads; returns where.
 #[tauri::command]
-async fn openpgp_export(account: String) -> Result<String, String> {
+async fn openpgp_export(app: AppHandle, account: String) -> Result<String, String> {
     blocking(move || {
         let text = openpgp::export_public(&account_by(&account)?)?;
-        let dir = dirs::download_dir().or_else(dirs::home_dir).ok_or("No Downloads folder")?;
-        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let path = free_path(&dir, &safe_name(&format!("{account}.asc")));
-        fs::write(&path, text).map_err(|e| e.to_string())?;
-        Ok(path.to_string_lossy().into_owned())
+        let name = safe_name(&format!("{account}.asc"));
+        // Saved the way attachments are: Downloads, or Android's save dialog.
+        #[cfg(target_os = "android")]
+        return android::save_attachment(&app, &name, text.as_bytes()).map(|saved| saved.map(|s| s.name).unwrap_or_default());
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = app;
+            let dir = dirs::download_dir().or_else(dirs::home_dir).ok_or("No Downloads folder")?;
+            fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let path = free_path(&dir, &name);
+            fs::write(&path, text).map_err(|e| e.to_string())?;
+            Ok(path.to_string_lossy().into_owned())
+        }
     })
     .await
 }
