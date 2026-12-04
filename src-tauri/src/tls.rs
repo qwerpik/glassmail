@@ -70,8 +70,16 @@ pub fn init_android() -> Result<(), jni::errors::Error> {
             return Err(Error::NullPtr("Android application context"));
         }
         let application = unsafe { JObject::from_raw(env, local) };
-        rustls_platform_verifier::android::init_with_env(env, application)
+        init_android_with_env(env, application)
     })
+}
+
+#[cfg(target_os = "android")]
+pub fn init_android_with_env(
+    env: &mut jni::Env,
+    application: jni::objects::JObject,
+) -> Result<(), jni::errors::Error> {
+    rustls_platform_verifier::android::init_with_env(env, application)
 }
 
 #[cfg(test)]

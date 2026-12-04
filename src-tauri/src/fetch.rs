@@ -7,6 +7,7 @@ use std::{
     collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard, TryLockError},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -31,6 +32,58 @@ pub struct Report {
     /// "Sender: Subject" for each message that arrived.
     pub new: Vec<String>,
     pub deleted: usize,
+}
+
+static CHECK_LOCK: Mutex<()> = Mutex::new(());
+
+/// Holds the process-wide (and on Unix, cross-process) lock for a mail check
+/// so the in-app checker and a background worker never fetch at once.
+pub struct CheckGuard {
+    _mutex: MutexGuard<'static, ()>,
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    _file: Option<fs::File>,
+}
+
+/// Acquires the check lock without waiting; returns `None` if already held.
+pub fn try_lock_check() -> Option<CheckGuard> {
+    try_lock_check_in(&config::data_dir())
+}
+
+fn try_lock_check_in(data: &Path) -> Option<CheckGuard> {
+    let mutex = match CHECK_LOCK.try_lock() {
+        Ok(guard) => guard,
+        Err(TryLockError::Poisoned(p)) => p.into_inner(),
+        Err(TryLockError::WouldBlock) => return None,
+    };
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let file = try_lock_file(data)?;
+    Some(CheckGuard {
+        _mutex: mutex,
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        _file: file,
+    })
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn try_lock_file(data: &Path) -> Option<Option<fs::File>> {
+    use rustix::fs::{FlockOperation, flock};
+
+    if fs::create_dir_all(data).is_err() {
+        return Some(None);
+    }
+    let Ok(file) = fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(data.join(".check.lock"))
+    else {
+        return Some(None);
+    };
+    match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => Some(Some(file)),
+        Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => None,
+        Err(_) => Some(None),
+    }
 }
 
 /// Logs in once and says what's there, without copying anything.
@@ -250,5 +303,14 @@ mod tests {
         }
         account.address = "alias@example.com".into();
         assert_eq!(load_state::<State>(data, &account).seen["downloaded"], 123);
+    }
+
+    #[test]
+    fn check_lock_skips_while_held_and_releases_on_drop() {
+        let scratch = tempfile::tempdir().unwrap();
+        let _guard = try_lock_check_in(scratch.path()).expect("acquire check lock");
+        assert!(try_lock_check_in(scratch.path()).is_none());
+        drop(_guard);
+        assert!(try_lock_check_in(scratch.path()).is_some());
     }
 }
