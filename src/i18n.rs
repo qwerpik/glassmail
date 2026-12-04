@@ -383,6 +383,10 @@ fn pl(en: &str) -> Option<&'static str> {
         "Show HTML mail in dark colours in the dark look" => "Pokazuj pocztę HTML w ciemnych kolorach przy ciemnym wyglądzie",
         "The sun button in a message switches back to its own colours" => "Przycisk ze słońcem w wiadomości przywraca jej własne kolory",
         "Group messages into conversations" => "Grupuj wiadomości w rozmowy",
+        "Check for mail in the background" => "Sprawdzaj pocztę w tle",
+        "Android runs checks at least 15 minutes apart and may delay them in battery saver" => {
+            "Android uruchamia sprawdzanie co najmniej co 15 minut i może je opóźniać w trybie oszczędzania baterii"
+        }
         "Replies sit under one row, and the reading pane shows the whole exchange, your own replies included" => {
             "Odpowiedzi są w jednym wierszu, a panel czytania pokazuje całą wymianę, razem z twoimi odpowiedziami"
         }
