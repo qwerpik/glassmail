@@ -20,10 +20,14 @@ static CONFIG: LazyLock<Result<Arc<ClientConfig>, rustls::Error>> = LazyLock::ne
     Ok(Arc::new(config))
 });
 
+pub fn client_config() -> Result<&'static Arc<ClientConfig>, &'static rustls::Error> {
+    CONFIG.as_ref()
+}
+
 pub fn connect(host: &str, mut tcp: TcpStream) -> Result<Stream, String> {
     let error = |e: &dyn std::fmt::Display| format!("Secure connection to {host} failed: {e}");
     let name = ServerName::try_from(host.to_owned()).map_err(|e| error(&e))?;
-    let config = CONFIG.as_ref().map_err(|e| error(e))?;
+    let config = client_config().map_err(|e| error(e))?;
     let mut tls = ClientConnection::new(Arc::clone(config), name).map_err(|e| error(&e))?;
     while tls.is_handshaking() {
         tls.complete_io(&mut tcp).map_err(|e| error(&e))?;

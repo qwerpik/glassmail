@@ -35,9 +35,13 @@ pub struct Report {
 
 /// Logs in once and says what's there, without copying anything.
 pub fn test(account: &Account, password: &str) -> Result<String, String> {
+    test_with_timeout(account, password, std::time::Duration::from_secs(30))
+}
+
+pub fn test_with_timeout(account: &Account, password: &str, timeout: std::time::Duration) -> Result<String, String> {
     match account.protocol {
-        Protocol::Pop3 => test_pop(account, password),
-        Protocol::Imap => imap_fetch::test(account, password),
+        Protocol::Pop3 => test_pop(account, password, timeout),
+        Protocol::Imap => imap_fetch::test_with_timeout(account, password, timeout),
     }
 }
 
@@ -48,8 +52,8 @@ pub fn check(account: &Account, password: &str) -> Result<Report, String> {
     }
 }
 
-fn test_pop(account: &Account, password: &str) -> Result<String, String> {
-    let mut pop = Pop3::connect(&account.host, account.port, account.security)?;
+fn test_pop(account: &Account, password: &str, timeout: std::time::Duration) -> Result<String, String> {
+    let mut pop = Pop3::connect_with_timeout(&account.host, account.port, account.security, timeout)?;
     pop.login(&account.username, password)?;
     let count = pop.uidl()?.len();
     pop.quit()?;
