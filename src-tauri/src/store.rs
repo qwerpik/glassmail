@@ -6,7 +6,7 @@ use std::{
     collections::{HashMap, HashSet},
     fs,
     hash::{DefaultHasher, Hash, Hasher},
-    io,
+    io::{self, Read},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
@@ -32,10 +32,15 @@ pub fn ensure(dir: &Path) -> io::Result<()> {
 /// `Inbox` is the root; other folders are `.Name` (Maildir++), with any dot
 /// in the name replaced so it can't make a subfolder.
 pub fn folder(root: &Path, name: &str) -> PathBuf {
+    let name = folder_name(name);
+    if name == "Inbox" { root.to_path_buf() } else { root.join(format!(".{name}")) }
+}
+
+pub(crate) fn folder_name(name: &str) -> String {
     if name.eq_ignore_ascii_case("inbox") {
-        root.to_path_buf()
+        "Inbox".to_string()
     } else {
-        root.join(format!(".{}", name.replace(['.', '/', '\\'], "_")))
+        name.replace(['.', '/', '\\'], "_")
     }
 }
 
@@ -60,15 +65,32 @@ pub fn deliver(dir: &Path, raw: &[u8], flags: Option<&str>) -> io::Result<String
 /// What makes two copies the same message: its Message-ID, or for the rare
 /// message without one, a hash of its bytes.
 pub fn key(raw: &[u8]) -> String {
-    let head = &raw[..raw.len().min(64 * 1024)];
-    MessageParser::default()
-        .parse_headers(head)
-        .and_then(|m| m.message_id().map(|id| format!("id:{}", id.trim())))
+    message_id(raw)
+        .map(|id| format!("id:{id}"))
         .unwrap_or_else(|| {
             let mut h = DefaultHasher::new();
             raw.hash(&mut h);
             format!("hash:{:x}", h.finish())
         })
+}
+
+pub(crate) fn message_id(raw: &[u8]) -> Option<String> {
+    let head = &raw[..raw.len().min(64 * 1024)];
+    MessageParser::default()
+        .parse_headers(head)
+        .and_then(|m| m.message_id().map(|id| id.trim().to_owned()))
+}
+
+/// Avoid reading attachments from disk just to identify a local message.
+pub(crate) fn file_key(path: &Path) -> io::Result<String> {
+    let mut file = fs::File::open(path)?;
+    let mut raw = Vec::new();
+    (&mut file).take(64 * 1024).read_to_end(&mut raw)?;
+    if let Some(id) = message_id(&raw) {
+        return Ok(format!("id:{id}"));
+    }
+    file.read_to_end(&mut raw)?;
+    Ok(key(&raw))
 }
 
 /// Keys of the messages already stored. Sent and Drafts keep their own sets:

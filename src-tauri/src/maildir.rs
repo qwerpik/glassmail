@@ -20,7 +20,7 @@ use chrono::{DateTime, Datelike, Local, TimeZone};
 use mail_parser::{Address, HeaderValue, Message, MessageParser, MimeHeaders, PartType};
 use serde::{Deserialize, Serialize};
 
-use crate::config;
+use crate::{config, imap_sync::{Action, LocalChanges, Location}};
 
 /// Evolution (Flatpak) keeps POP mail here.
 const FOLDER_ORDER: &[&str] = &["Inbox", "Drafts", "Sent", "Junk", "Trash", "Archive"];
@@ -598,13 +598,21 @@ fn image_type(part: &mail_parser::MessagePart) -> Option<String> {
         .then(|| format!("image/{}", sub.to_ascii_lowercase()))
 }
 
+
 /// Moves messages to another folder, preserving their flags. Returns the
 /// destination keys in input order, assigning fresh keys on collision.
 pub fn move_to(account: &str, folder: &str, ids: &[String], to: &str) -> Result<Vec<String>, String> {
-    move_between(&root(account)?, folder, ids, to)
+    let mut changes = LocalChanges::for_address(account)?;
+    move_with_changes(&root(account)?, folder, ids, to, changes.as_mut())
 }
 
-fn move_between(root: &Path, folder: &str, ids: &[String], to: &str) -> Result<Vec<String>, String> {
+pub(crate) fn move_between(root: &Path, folder: &str, ids: &[String], to: &str) -> Result<Vec<String>, String> {
+    move_with_changes(root, folder, ids, to, None)
+}
+
+pub(crate) fn move_with_changes(
+    root: &Path, folder: &str, ids: &[String], to: &str, mut changes: Option<&mut LocalChanges>,
+) -> Result<Vec<String>, String> {
     let to = to.trim();
     let invalid_windows = cfg!(windows) && (to.contains([':', '*', '?', '"', '<', '>', '|'])
         || to.chars().any(char::is_control) || to.ends_with('.') || to.eq_ignore_ascii_case(folder));
@@ -634,7 +642,10 @@ fn move_between(root: &Path, folder: &str, ids: &[String], to: &str) -> Result<V
         let mut destination = dir.join(name);
         loop {
             if !occupied.contains(&key) {
-                match rename_noreplace(&entry.path, &destination) {
+                let action = Action::Move { to: Location { folder: crate::store::folder_name(to), key: key.clone() } };
+                match LocalChanges::apply(changes.as_deref_mut(), folder, &entry, action, || {
+                    rename_noreplace(&entry.path, &destination)
+                }) {
                     Ok(()) => break,
                     Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
                     Err(e) => return Err(e.to_string()),
@@ -678,11 +689,14 @@ pub fn empty(account: &str, folder: &str) -> Result<usize, String> {
     if folder != "Trash" && folder != "Junk" {
         return Err("Only Trash and Junk can be emptied".into());
     }
-    let dir = folder_dir(&root(account)?, folder).ok_or_else(|| format!("There's no {folder} folder"))?;
+    let mut changes = LocalChanges::for_address(account)?;
+    empty_with_changes(&root(account)?, folder, changes.as_mut())
+}
+
+pub(crate) fn empty_with_changes(root: &Path, folder: &str, changes: Option<&mut LocalChanges>) -> Result<usize, String> {
+    let dir = folder_dir(root, folder).ok_or_else(|| format!("There's no {folder} folder"))?;
     let all = entries(&dir);
-    for e in &all {
-        fs::remove_file(&e.path).map_err(|e| e.to_string())?;
-    }
+    LocalChanges::delete_files(changes, folder, &all).map_err(|e| e.to_string())?;
     Ok(all.len())
 }
 
@@ -690,6 +704,18 @@ pub fn empty(account: &str, folder: &str) -> Result<usize, String> {
 pub fn remove_draft(account: &str, id: &str) -> Result<(), String> {
     let (_, entry) = find(&root(account)?, "Drafts", id)?;
     fs::remove_file(&entry.path).map_err(|e| e.to_string())
+}
+
+/// Deletes a draft after SMTP has confirmed delivery.
+pub fn remove_sent_draft(account: &str, id: &str) -> Result<(), String> {
+    let mut changes = LocalChanges::for_address(account)?;
+    remove_sent_draft_with_changes(&root(account)?, id, changes.as_mut())
+}
+
+pub(crate) fn remove_sent_draft_with_changes(root: &Path, id: &str, changes: Option<&mut LocalChanges>) -> Result<(), String> {
+    let (_, entry) = find(root, "Drafts", id)?;
+    LocalChanges::apply(changes, "Drafts", &entry, Action::Delete, || fs::remove_file(&entry.path))
+        .map_err(|e| e.to_string())
 }
 
 /// Stores a message glassmail wrote (Sent, Drafts) and returns its id.
@@ -714,17 +740,26 @@ pub fn set_flags(account: &str, folder: &str, id: &str, add: &str, remove: &str)
     if !add.chars().chain(remove.chars()).all(|c| "FPRS".contains(c)) {
         return Err("Unsupported flag".into());
     }
+    let mut changes = LocalChanges::for_address(account)?;
     let (dir, entry) = find(&root(account)?, folder, id)?;
+    let synced = add.chars().chain(remove.chars()).any(|c| "FRS".contains(c));
+    change_flags(&dir, folder, &entry, add, remove, changes.as_mut().filter(|_| synced))
+}
+
+pub(crate) fn change_flags(
+    dir: &Path, folder: &str, entry: &Entry, add: &str, remove: &str, changes: Option<&mut LocalChanges>,
+) -> Result<(), String> {
     let mut flags: Vec<char> = entry.flags.chars().filter(|c| !remove.contains(*c)).chain(add.chars()).collect();
     flags.sort_unstable();
     flags.dedup();
     let flags: String = flags.into_iter().collect();
     let separator = crate::store::FLAG_SEPARATOR;
     let target = dir.join("cur").join(format!("{}{separator}{flags}", entry.key));
-    if target != entry.path {
-        fs::rename(&entry.path, &target).map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    let synced = |flags: &str| flags.chars().filter(|c| "FRS".contains(*c)).collect::<String>();
+    let action = Action::Flags { add: synced(add), remove: synced(remove) };
+    LocalChanges::apply(changes, folder, entry, action, || {
+        if target != entry.path { fs::rename(&entry.path, &target) } else { Ok(()) }
+    }).map_err(|e| e.to_string())
 }
 
 fn find(root: &Path, folder: &str, id: &str) -> Result<(PathBuf, Entry), String> {

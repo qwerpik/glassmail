@@ -153,7 +153,7 @@ fn adopt<T: DeserializeOwned + Serialize>(data: &Path, account: &Account, path: 
 
 /// UIDs only have meaning within one server mailbox, even if an account's id stays the same.
 #[derive(Serialize, Deserialize, PartialEq)]
-struct MailboxIdentity {
+pub(crate) struct MailboxIdentity {
     protocol: Protocol,
     host: String,
     port: u16,

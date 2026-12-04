@@ -84,6 +84,7 @@ pub fn Onboarding(
             if u.trim().is_empty() { address.get_untracked().trim().to_string() } else { u.trim().to_string() }
         },
         keep_days: 14,
+        sync_to_server: true,
         check_minutes: 5,
         store: String::new(),
         smtp: Smtp::default(),
@@ -243,7 +244,7 @@ pub fn Onboarding(
                     probe.set(Probe::Idle);
                 }>
                     <option value="pop3" selected=move || protocol.get() == Protocol::Pop3>{t("POP3: download, then remove from the server after 14 days")}</option>
-                    <option value="imap" selected=move || protocol.get() == Protocol::Imap>{t("IMAP: download a copy, keep everything on the server")}</option>
+                    <option value="imap" selected=move || protocol.get() == Protocol::Imap>{t("IMAP: keep mail in sync")}</option>
                 </select>
             </label>
             <div class="gm-fields">

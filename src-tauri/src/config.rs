@@ -74,9 +74,12 @@ pub struct Account {
     pub security: Security,
     pub username: String,
     /// POP3 only: delete a message from the server this many days after
-    /// fetching it; 0 keeps it. IMAP always leaves mail on the server.
+    /// fetching it; 0 keeps it.
     #[serde(default = "default_keep_days")]
     pub keep_days: u32,
+    /// Whether to exchange flags, moves and deletions with the IMAP server.
+    #[serde(default = "yes")]
+    pub sync_to_server: bool,
     #[serde(default = "default_check_minutes")]
     pub check_minutes: u32,
     /// Its own Maildir, a folder in the data folder (`mail` for the first account).
@@ -105,6 +108,10 @@ impl Default for Smtp {
 }
 
 impl Account {
+    pub fn syncs_imap(&self) -> bool {
+        self.protocol == Protocol::Imap && self.sync_to_server
+    }
+
     /// The usual sending server for an incoming one: `pop.x`/`imap.x` → `smtp.x`,
     /// anything else (`mail.x`) as it is, on port 465 with TLS.
     pub fn guess_smtp(&self) -> Smtp {

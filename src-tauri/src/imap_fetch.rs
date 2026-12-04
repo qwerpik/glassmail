@@ -1,12 +1,12 @@
-//! Checking an IMAP account (Gmail with an app password, among others): copy
-//! new messages from Inbox, Sent, Drafts and Junk into the own Maildir.
-//! Read-only on the server (EXAMINE, BODY.PEEK): nothing there is marked,
-//! moved or deleted.
+//! Connecting to IMAP and checking accounts in copy-only or two-way mode.
+//! Copy-only checks use EXAMINE and BODY.PEEK to leave the server unchanged.
 
 use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Write},
     net::{TcpStream, ToSocketAddrs},
+    path::Path,
+    sync::Mutex,
     time::Duration,
 };
 
@@ -22,7 +22,7 @@ use crate::{
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 /// The first check of a folder copies at most this many of its newest messages.
-const FIRST_SYNC: usize = 500;
+pub(crate) const FIRST_SYNC: usize = 500;
 
 /// Per server folder: its UIDVALIDITY and the highest UID already copied.
 #[derive(Serialize, Deserialize, Default)]
@@ -49,6 +49,30 @@ pub fn test(account: &Account, password: &str) -> Result<String, String> {
 }
 
 pub fn check(account: &Account, password: &str) -> Result<Report, String> {
+    // Desktop checks and an Android background check may overlap.
+    static CHECK: Mutex<()> = Mutex::new(());
+    let _guard = CHECK.lock().map_err(|e| e.to_string())?;
+    if account.syncs_imap() {
+        let data = config::data_dir();
+        let root = config::mail_dir(account);
+        store::ensure(&root).map_err(|e| e.to_string())?;
+        let mut session = connect(account, password)?;
+        let report = crate::imap_sync::check(&mut session, account, &data, &root, &|| {
+            config::get().is_ok_and(|config| config.accounts.iter().any(|active| {
+                active.id == account.id && active.syncs_imap()
+                    && crate::fetch::MailboxIdentity::from(active) == account.into()
+            }))
+        });
+        if report.is_ok() {
+            session.logout().ok();
+        }
+        report
+    } else {
+        copy(account, password)
+    }
+}
+
+fn copy(account: &Account, password: &str) -> Result<Report, String> {
     let root = config::mail_dir(account);
     store::ensure(&root).map_err(|e| e.to_string())?;
     let data = config::data_dir();
@@ -185,7 +209,7 @@ fn folders(session: &mut Session) -> Result<Vec<(String, &'static str)>, String>
 }
 
 /// IMAP flags as Maildir flag letters, in the order Maildir wants (D F R S).
-fn maildir_flags(flags: &[Flag]) -> String {
+pub(crate) fn maildir_flags(flags: &[Flag]) -> String {
     [(Flag::Draft, 'D'), (Flag::Flagged, 'F'), (Flag::Answered, 'R'), (Flag::Seen, 'S')]
         .iter()
         .filter(|(flag, _)| flags.contains(flag))
@@ -193,7 +217,7 @@ fn maildir_flags(flags: &[Flag]) -> String {
         .collect()
 }
 
-fn unix_newlines(body: &[u8]) -> Vec<u8> {
+pub(crate) fn unix_newlines(body: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(body.len());
     for (i, b) in body.iter().enumerate() {
         if *b == b'\r' && body.get(i + 1) == Some(&b'\n') {
@@ -204,31 +228,22 @@ fn unix_newlines(body: &[u8]) -> Vec<u8> {
     out
 }
 
-fn fail(e: imap::Error) -> String {
+pub(crate) fn fail(e: imap::Error) -> String {
     format!("IMAP: {e}")
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Read-only against the real account (password from the keyring), into a
-    /// throwaway store: `GLASSMAIL_DATA_DIR=/tmp/x cargo test -- --ignored --nocapture imap`.
-    #[test]
-    #[ignore]
-    fn imap_reads_the_real_account() {
-        assert!(std::env::var_os("GLASSMAIL_DATA_DIR").is_some(), "set GLASSMAIL_DATA_DIR to a scratch folder");
-        let mut account = config::get().unwrap().accounts.first().cloned().expect("an account in config.toml");
-        account.protocol = config::Protocol::Imap;
-        account.port = 993;
-        account.security = Security::Tls;
-        let password = crate::secrets::password(&account.address).unwrap();
-        println!("{}", test(&account, &password).unwrap());
-        let mut session = connect(&account, &password).unwrap();
-        println!("folders: {:?}", folders(&mut session).unwrap());
-        session.logout().ok();
-        let first = check(&account, &password).unwrap();
-        let again = check(&account, &password).unwrap();
-        println!("first check new (not notified): {}, second check new: {}", first.new.len(), again.new.len());
+impl State {
+    pub(crate) fn last_uid(&self, folder: &str, validity: u32) -> Option<u32> {
+        self.folders.get(folder).filter(|s| s.validity == validity).map(|s| s.last_uid)
     }
+}
+
+pub(crate) fn save_checkpoints<'a>(
+    data: &Path, account: &Account, folders: impl Iterator<Item = (&'a str, u32, u32)>,
+) -> Result<(), String> {
+    let mut state: State = load_state(data, account);
+    for (folder, validity, last_uid) in folders {
+        state.folders.insert(folder.into(), Seen { validity, last_uid });
+    }
+    save_state(data, account, &state)
 }

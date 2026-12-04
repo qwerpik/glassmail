@@ -247,7 +247,16 @@ pub fn save(draft: &Draft) -> Result<SavedDraft, String> {
     let config = config::get()?;
     let me = sender(&config, &draft.account)?;
     let quote = html_quote(draft);
-    let message = build(draft, me, Kind::Draft, &message_id(&me.address), SystemTime::now(), quote.as_ref())?;
+    // Keep a downloaded draft's identity until it is sent, even after edits.
+    let id = draft.saved.as_ref().and_then(|saved| {
+        let address = saved.account.as_deref().unwrap_or(&draft.account);
+        if !config.account(address).is_some_and(Account::syncs_imap) {
+            return None;
+        }
+        let raw = maildir::raw(address, "Drafts", &saved.id).ok()?;
+        crate::store::message_id(&raw).map(|id| format!("<{id}>"))
+    }).unwrap_or_else(|| message_id(&me.address));
+    let message = build(draft, me, Kind::Draft, &id, SystemTime::now(), quote.as_ref())?;
     let id = maildir::add(&me.address, "Drafts", &unix_newlines(&message.formatted()), "DS")?;
     if let Some(old) = &draft.saved {
         let _ = old.remove(draft);
@@ -287,7 +296,7 @@ fn finish_send(draft: &Draft, account: &str, record: &Message) -> SendOutcome {
         warnings.push(format!("Sent, but the copy couldn't be saved in Sent: {e}"));
     }
     if let Some(saved) = &draft.saved
-        && let Err(e) = saved.remove(draft)
+        && let Err(e) = maildir::remove_sent_draft(saved.account.as_deref().unwrap_or(&draft.account), &saved.id)
     {
         warnings.push(format!("Sent, but the old draft couldn't be removed: {e}"));
     }

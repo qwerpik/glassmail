@@ -208,6 +208,7 @@ fn evolution_accounts(sources: &Path) -> Vec<FoundAccount> {
                     security,
                     username: get(src, "Authentication", "User"),
                     keep_days,
+                    sync_to_server: true,
                     check_minutes: 5,
                     store: "mail".into(),
                     smtp: Smtp::default(),
