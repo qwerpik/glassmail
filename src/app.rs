@@ -221,7 +221,6 @@ pub fn App() -> impl IntoView {
     // Set when setup finishes in this window, so the mail view takes over.
     let set_up = RwSignal::new(false);
     let tour = RwSignal::new(None::<usize>);
-    let desktop_palette = Memo::new(move |_| desktop.get().and_then(Result::ok).is_some_and(|d| d.themed));
     // Wait briefly for the desktop's look, so the window doesn't flash the fallback colours.
     let shown = RwSignal::new(false);
     set_timeout(
@@ -261,7 +260,6 @@ pub fn App() -> impl IntoView {
                 <Onboarding
                     detected=s.detected
                     theme
-                    desktop_palette
                     on_done=move |_| {
                         set_up.set(true);
                         // After the mail window has laid out, so the tour can find its parts.

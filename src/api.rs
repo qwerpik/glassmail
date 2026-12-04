@@ -10,6 +10,12 @@ extern "C" {
     #[wasm_bindgen(js_namespace = ["window", "__TAURI__", "core"], catch)]
     async fn invoke(cmd: &str, args: JsValue) -> Result<JsValue, JsValue>;
 
+    #[wasm_bindgen(js_namespace = ["window", "__TAURI__", "core"], js_name = Channel)]
+    type TauriChannel;
+
+    #[wasm_bindgen(constructor, js_namespace = ["window", "__TAURI__", "core"], js_class = "Channel")]
+    fn new(callback: &js_sys::Function) -> TauriChannel;
+
     #[wasm_bindgen(js_namespace = ["window", "__TAURI__", "event"], js_name = listen)]
     async fn tauri_listen(event: &str, handler: &js_sys::Function) -> JsValue;
 }
@@ -99,7 +105,6 @@ pub struct Desktop {
     /// "dark" or "light" when the theme says.
     pub mode: Option<String>,
     /// Whether the colours come from the desktop theme.
-    pub themed: bool,
     /// Role (`on_primary_container`) to CSS colour.
     pub light: HashMap<String, String>,
     pub dark: HashMap<String, String>,
@@ -150,23 +155,27 @@ pub struct Account {
     pub store: String,
     #[serde(default)]
     pub smtp: Smtp,
+    #[serde(default)]
+    pub auto_encrypt: Option<bool>,
 }
 
 fn sync_by_default() -> bool {
     true
 }
 
-/// The sending server; it uses the account's user name and password.
+/// Sending shares the incoming password and can override its user name.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Smtp {
     pub host: String,
     pub port: u16,
     pub security: Security,
+    #[serde(default)]
+    pub username: String,
 }
 
 impl Default for Smtp {
     fn default() -> Self {
-        Smtp { host: String::new(), port: 465, security: Security::Tls }
+        Smtp { host: String::new(), port: 465, security: Security::Tls, username: String::new() }
     }
 }
 
@@ -198,6 +207,8 @@ pub struct Look {
     pub dark_mail: bool,
     #[serde(default)]
     pub language: Language,
+    #[serde(default)]
+    pub advanced: bool,
 }
 
 /// The interface's language; `Auto` follows the system.
@@ -502,6 +513,71 @@ pub async fn setup_state() -> Result<SetupState, String> {
 /// Logs in once without fetching. `evolution`: use the password Evolution saved.
 pub async fn test_account(account: Account, password: Option<String>, evolution: Option<String>) -> Result<String, String> {
     call("test_account", TestArgs { account: &account, password: password.as_deref(), evolution: evolution.as_deref() }).await
+}
+
+#[derive(Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SetupProgress {
+    Looking,
+    Checking,
+}
+
+#[derive(Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignInProvider {
+    Google,
+    Microsoft,
+    Yahoo,
+    Apple,
+}
+
+#[derive(Clone, Copy, PartialEq, Deserialize)]
+#[serde(tag = "reason", content = "provider", rename_all = "snake_case")]
+pub enum SetupFailure {
+    Address,
+    Password,
+    Server,
+    Proton,
+    SignIn(SignInProvider),
+}
+
+pub async fn discover_account(
+    address: &str,
+    name: &str,
+    password: &str,
+    progress: impl Fn(SetupProgress) + 'static,
+) -> Result<Account, SetupFailure> {
+    #[derive(Serialize)]
+    struct Args<'a> {
+        address: &'a str,
+        name: &'a str,
+        password: &'a str,
+    }
+    let callback = Closure::<dyn Fn(JsValue)>::new(move |value| {
+        if let Ok(state) = serde_wasm_bindgen::from_value(value) {
+            progress(state);
+        }
+    });
+    let channel = TauriChannel::new(callback.as_ref().unchecked_ref());
+    let args = serde_wasm_bindgen::to_value(&Args { address, name, password }).map_err(|_| SetupFailure::Server)?;
+    js_sys::Reflect::set(&args, &"progress".into(), &channel).map_err(|_| SetupFailure::Server)?;
+    setup_call("discover_account", args).await
+}
+
+pub async fn check_account_password(account: &Account, password: &str) -> Result<(), SetupFailure> {
+    #[derive(Serialize)]
+    struct Args<'a> {
+        account: &'a Account,
+        password: &'a str,
+    }
+    let args = serde_wasm_bindgen::to_value(&Args { account, password }).map_err(|_| SetupFailure::Server)?;
+    setup_call("check_account_password", args).await
+}
+
+async fn setup_call<T: DeserializeOwned>(command: &str, args: JsValue) -> Result<T, SetupFailure> {
+    let reply = invoke(command, args).await
+        .map_err(|e| serde_wasm_bindgen::from_value(e).unwrap_or(SetupFailure::Server))?;
+    serde_wasm_bindgen::from_value(reply).map_err(|_| SetupFailure::Server)
 }
 
 pub async fn finish_setup(request: SetupRequest) -> Result<Imported, String> {

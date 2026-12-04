@@ -325,6 +325,7 @@ kbd {
   font-variation-settings: "ROND" 100;
   cursor: pointer;
 }
+a.gm-link { display: inline-flex; align-items: center; text-decoration: none; }
 .gm-link:active { border-radius: var(--shape-s); }
 
 .gm-icon-btn, .gm-actions button {
@@ -837,21 +838,6 @@ kbd {
 .gm-blobs span:nth-child(4) { right: 10vw; bottom: -6vmax; width: 22vmax; height: 22vmax; background: var(--hue-2); clip-path: var(--shape-flower); animation-name: gm-spin; animation-duration: 60s; animation-timing-function: linear; }
 @keyframes gm-drift { to { rotate: 18deg; translate: 3vmax 2vmax; } }
 .gm-onboard .gm-card { --field-ground: var(--surface); width: min(640px, 100%); padding: 36px; background: var(--surface); box-shadow: var(--elevation-3); animation: gm-dialog-in var(--spring-spatial-ms) var(--spring-spatial); }
-.gm-wordmark {
-  margin: 0;
-  font: 900 72px/76px var(--font-sans);
-  font-stretch: 100%;
-  font-variation-settings: "ROND" 100;
-  letter-spacing: -0.02em;
-  color: var(--on-surface);
-}
-.gm-card .gm-step { font: 700 13px/16px var(--font-sans); font-variation-settings: "ROND" 100; color: var(--tertiary); }
-.gm-logo { position: relative; isolation: isolate; display: grid; place-items: center; width: 104px; height: 104px; color: var(--on-tertiary-container); }
-.gm-logo::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--tertiary-container); clip-path: var(--shape-sunny); animation: gm-spin 24s linear infinite; }
-.gm-logo .gm-icon { width: 48px; height: 48px; }
-.gm-card .gm-chips { margin-top: 0; }
-.gm-card .gm-chip { cursor: default; background-color: var(--hue); color: var(--on-hue); }
-
 /* ── Choices: radio cards, grouped as one connected block ────────────── */
 .gm-choice {
   display: grid;
@@ -993,8 +979,6 @@ kbd {
 .gm-card .gm-note { color: var(--on-surface-variant); }
 .gm-card .gm-probe.is-ok { background: var(--tertiary-container); color: var(--on-tertiary-container); }
 .gm-card .gm-probe.is-error, .gm-compose .gm-probe.is-error { background: var(--error-container); color: var(--on-error-container); }
-.gm-preview { overflow: hidden; border-radius: var(--shape-xl); background: var(--surface-container-lowest); pointer-events: none; }
-.gm-preview .gm-row { position: relative; left: auto; right: auto; margin: 4px; }
 
 .gm-list-plain { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; }
 .gm-list-plain li {
@@ -1271,3 +1255,19 @@ kbd {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
 }
+
+/* The shared sign-in form and the simpler account list. */
+.gm-account-setup,
+.gm-account-setup fieldset {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 14px;
+}
+.gm-account-setup fieldset { min-width: 0; border: 0; padding: 0; margin: 0; }
+.gm-account-setup > .gm-btn { align-self: flex-end; }
+.gm-card div.gm-probe p { color: inherit; margin-bottom: 6px; }
+.gm-simple-accounts li { flex-wrap: wrap; }
+.gm-simple-accounts li > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+.gm-simple-accounts li > form { flex-basis: 100%; }
+.gm-simple-accounts:empty { display: none; }

@@ -81,9 +81,10 @@ body { overflow: hidden; user-select: none; }
 
   .gm-onboard { display: flex; flex-direction: column; justify-content: safe center; align-items: center; padding: 12px; }
   .gm-onboard .gm-card { padding: 20px; flex: none; }
-  .gm-wordmark { font-size: clamp(42px, 13vw, 64px); line-height: 1.08; }
   .gm-sheet, .gm-picker, .gm-confirm { width: calc(100vw - 24px); max-height: calc(100dvh - 24px); }
   .gm-card__actions { flex-wrap: wrap; }
+  .gm-account-setup .gm-fields--3 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .gm-account-setup .gm-fields--3 > :first-child { grid-column: 1 / -1; }
   .gm-toast { left: 12px; right: 12px; bottom: 88px; width: fit-content; max-width: calc(100vw - 24px); margin-inline: auto; }
 
   :is(.gm-icon-btn, .gm-actions button, .gm-attachment__save) { min-width: 48px; min-height: 48px; }
