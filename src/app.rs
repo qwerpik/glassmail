@@ -1519,7 +1519,9 @@ fn message(r: Reader, m: Full, account: String, folder: String) -> impl IntoView
     };
     let remote = m.remote_images;
     let address = (!m.from_name.is_empty() && !m.from_addr.is_empty()).then_some(m.from_addr.clone());
-    let encrypted = m.attachments.iter().any(|a| a.name.ends_with(".asc"));
+    // Encrypted to a key that isn't here (OpenPGP); one that is opened already.
+    let encrypted = m.seal.locked;
+    let seal = m.seal.clone();
     let tell = move |text: String| r.tell.run((text, None));
     let open_link = move |url: String| {
         spawn_local(async move {
@@ -1583,7 +1585,7 @@ fn message(r: Reader, m: Full, account: String, folder: String) -> impl IntoView
         }
         (None, Some(text)) if !text.trim().is_empty() => view! { <div class="gm-reader__text">{linkify(&text, open_link)}</div> }.into_any(),
         _ if encrypted => view! {
-            <p class="gm-reader__none">{t("This message is encrypted with OpenPGP. glassmail can’t open encrypted mail yet.")}</p>
+            <p class="gm-reader__none">{t("This message is encrypted to a key that isn’t on this device. Import your key in Settings, Encryption.")}</p>
         }
         .into_any(),
         _ => view! { <p class="gm-reader__none">{t("This message has no text")}</p> }.into_any(),
@@ -1594,6 +1596,7 @@ fn message(r: Reader, m: Full, account: String, folder: String) -> impl IntoView
             {address.map(|a| view! { <span>{a}</span> })}
             {(!m.to.is_empty()).then(|| view! { <span>{t("to ")}{m.to}</span> })}
             {(!m.cc.is_empty()).then(|| view! { <span>{t("cc ")}{m.cc}</span> })}
+            {seal_chips(&seal)}
             <time class="gm-reader__date">{i18n::date(&m.date)}</time>
         </div>
         {(!m.attachments.is_empty()).then(|| view! {
@@ -1768,8 +1771,22 @@ fn row(i: usize, r: Row, selected: RwSignal<Option<Sel>>, open: impl Fn(&Row) + 
             <span class="gm-row__subject" class=("is-empty", no_subject)>
                 {m.subject.unwrap_or_else(|| t("No subject").into())}
             </span>
-            <span class="gm-row__snippet">{m.snippet}</span>
+            <span class="gm-row__snippet">{if m.snippet == "\u{1}encrypted" { t("Encrypted message").to_string() } else { m.snippet }}</span>
         </div>
+    }
+}
+
+/// "Encrypted" and the signature's verdict, next to who a message is from.
+fn seal_chips(seal: &api::Seal) -> impl IntoView + use<> {
+    let signature = match seal.signature.as_str() {
+        "valid" => Some(("is-valid", t("Signature checked"), t("Signed with the key glassmail knows for this sender"))),
+        "invalid" => Some(("is-invalid", t("Signature doesn’t match"), t("The message changed after it was signed, or someone else signed it"))),
+        "unknown" => Some(("", t("Signed"), t("Signed, but the sender’s key isn’t known here yet, or uses an outdated method"))),
+        _ => None,
+    };
+    view! {
+        {seal.encrypted.then(|| view! { <span class="gm-seal is-encrypted" data-tip=t("Only you and the people it was sent to can read this")>{t("Encrypted")}</span> })}
+        {signature.map(|(class, label, tip)| view! { <span class=format!("gm-seal {class}") data-tip=tip>{label}</span> })}
     }
 }
 

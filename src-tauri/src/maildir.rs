@@ -82,6 +82,8 @@ pub struct Full {
     remote_images: bool,
     text: Option<String>,
     attachments: Vec<Attachment>,
+    /// Encrypted and signed or not (OpenPGP).
+    seal: crate::openpgp::Seal,
 }
 
 #[derive(Serialize)]
@@ -405,7 +407,7 @@ fn parse_meta(raw: &[u8]) -> Option<Meta> {
     Some(Meta {
         from: if name.is_empty() { addr } else { name },
         subject: subject(&msg),
-        snippet: snippet(&msg),
+        snippet: if is_encrypted(&msg) { ENCRYPTED.into() } else { snippet(&msg) },
         timestamp: msg.date().map(|d| d.to_timestamp()).unwrap_or_default(),
         message_id: msg.message_id().map(|id| id.trim().to_string()).filter(|id| !id.is_empty()),
         parents,
@@ -513,7 +515,9 @@ fn save_cache() {
 }
 
 pub fn get(account: &str, folder: &str, id: &str) -> Result<Full, String> {
-    let raw = raw(account, folder, id)?;
+    let stored = raw(account, folder, id)?;
+    crate::openpgp::learn(&stored);
+    let (raw, seal) = crate::openpgp::open(&stored);
     let msg = MessageParser::default().parse(&raw).ok_or("Could not read this message")?;
     let (from_name, from_addr) = sender(&msg);
     let timestamp = msg.date().map(|d| d.to_timestamp()).unwrap_or_default();
@@ -562,7 +566,13 @@ pub fn get(account: &str, folder: &str, id: &str) -> Result<Full, String> {
         remote_images,
         text,
         attachments,
+        seal,
     })
+}
+
+/// A message as it reads: decrypted when it came encrypted to one of your keys.
+pub fn readable(account: &str, folder: &str, id: &str) -> Result<Vec<u8>, String> {
+    Ok(crate::openpgp::open(&raw(account, folder, id)?).0)
 }
 
 /// A message's bytes as stored.
@@ -690,7 +700,7 @@ pub fn add(account: &str, folder: &str, raw: &[u8], flags: &str) -> Result<Strin
 
 /// An attachment's file name and bytes.
 pub fn attachment(account: &str, folder: &str, id: &str, index: usize) -> Result<(String, Vec<u8>), String> {
-    let raw = raw(account, folder, id)?;
+    let raw = readable(account, folder, id)?;
     let msg = MessageParser::default().parse(&raw).ok_or("Could not read this message")?;
     let part = msg.attachments().nth(index).ok_or("This attachment is gone")?;
     let name = part.attachment_name().unwrap_or("attachment").to_string();
@@ -779,6 +789,14 @@ fn addresses(list: Option<&Address>) -> String {
 
 /// The first readable words of the body: quoted lines, bare URLs and the URL half
 /// of `[text](url)` links dropped, common entities decoded, whitespace collapsed.
+/// The list's preview for an encrypted message (the interface words it).
+pub const ENCRYPTED: &str = "\u{1}encrypted";
+
+fn is_encrypted(msg: &Message) -> bool {
+    msg.content_type().is_some_and(|c| c.ctype().eq_ignore_ascii_case("multipart") && c.subtype().is_some_and(|s| s.eq_ignore_ascii_case("encrypted")))
+        || msg.body_text(0).is_some_and(|t| t.contains("-----BEGIN PGP MESSAGE-----"))
+}
+
 fn snippet(msg: &Message) -> String {
     let Some(body) = msg.body_text(0) else { return String::new() };
     let joined = body

@@ -95,6 +95,10 @@ The liquid-glass look is replaced (glass's own items under Design polish are dro
 - [x] HTML replies and forwards that keep the original's formatting and pictures inside the quote (plain text if you edit the quote); a draft remembers what it answers
 - [x] Unified Inbox for all accounts: an All inboxes entry above the account avatars (Ctrl+0, and first in the `` ` `` round), every folder of every account together, each row tagged with its account, and every action done in that row's account
 
+## v0.8 — Encryption and sync
+
+- [x] OpenPGP: a key per account (made here or imported), people's keys from Autocrypt or a file, PGP/MIME and inline messages decrypted, signatures checked, mail sent encrypted and signed when everyone has a key; works with GnuPG both ways
+
 ## Design polish (alongside)
 
 - [x] App icon in Material 3 Expressive: a cookie-shaped envelope with a sun badge (`design/icon.py` writes `design/icon.svg`)

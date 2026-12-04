@@ -7,6 +7,7 @@ mod imap_fetch;
 mod import;
 mod index;
 mod maildir;
+mod openpgp;
 mod pop3;
 mod secrets;
 mod send;
@@ -477,6 +478,86 @@ fn describe_files(paths: &[String]) -> Vec<FileInfo> {
         .collect()
 }
 
+// ── OpenPGP ──
+
+fn account_by(address: &str) -> Result<config::Account, String> {
+    config::get()?.account(address).cloned().ok_or_else(|| format!("No account {address}"))
+}
+
+/// The account's own key, if it has one.
+#[tauri::command]
+async fn openpgp_own(account: String) -> Result<Option<openpgp::KeyInfo>, String> {
+    blocking(move || Ok(openpgp::own_info(&account_by(&account)?))).await
+}
+
+#[tauri::command]
+async fn openpgp_generate(account: String) -> Result<openpgp::KeyInfo, String> {
+    blocking(move || openpgp::generate(&account_by(&account)?)).await
+}
+
+/// Imports a secret key from a file picked by the user.
+#[tauri::command]
+async fn openpgp_import_secret(account: String, path: String, passphrase: String) -> Result<openpgp::KeyInfo, String> {
+    blocking(move || {
+        let bytes = read_picked(&path)?;
+        openpgp::import_secret(&account_by(&account)?, &bytes, &passphrase)
+    })
+    .await
+}
+
+/// Saves the public key to Downloads; returns where.
+#[tauri::command]
+async fn openpgp_export(account: String) -> Result<String, String> {
+    blocking(move || {
+        let text = openpgp::export_public(&account_by(&account)?)?;
+        let dir = dirs::download_dir().or_else(dirs::home_dir).ok_or("No Downloads folder")?;
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let path = free_path(&dir, &safe_name(&format!("{account}.asc")));
+        fs::write(&path, text).map_err(|e| e.to_string())?;
+        Ok(path.to_string_lossy().into_owned())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn openpgp_remove(account: String) -> Result<(), String> {
+    blocking(move || openpgp::remove_own(&account_by(&account)?)).await
+}
+
+#[tauri::command]
+async fn openpgp_people() -> Result<Vec<openpgp::KeyInfo>, String> {
+    blocking(openpgp::people).await
+}
+
+#[tauri::command]
+async fn openpgp_forget(address: String) -> Result<(), String> {
+    blocking(move || openpgp::forget(&address)).await
+}
+
+#[tauri::command]
+async fn openpgp_import_public(path: String) -> Result<Vec<String>, String> {
+    blocking(move || openpgp::import_public(&read_picked(&path)?)).await
+}
+
+/// Whether a message from `account` to these addresses can go encrypted:
+/// the addresses that have no key (empty: it can, if the account has a key).
+#[tauri::command]
+async fn openpgp_missing(account: String, recipients: Vec<String>) -> Result<Option<Vec<String>>, String> {
+    blocking(move || {
+        let account = account_by(&account)?;
+        if !openpgp::has_key(&account) {
+            return Ok(None);
+        }
+        Ok(Some(openpgp::missing(&recipients)))
+    })
+    .await
+}
+
+/// A file the user picked: a path on the desktop, a content URI on Android.
+fn read_picked(path: &str) -> Result<Vec<u8>, String> {
+    fs::read(path).map_err(|e| format!("Can't read {path}: {e}"))
+}
+
 /// People to suggest while typing an address, best first.
 #[tauri::command]
 async fn contacts() -> Result<Vec<maildir::Contact>, String> {
@@ -640,6 +721,15 @@ pub fn run() {
             pick_files,
             file_info,
             contacts,
+            openpgp_own,
+            openpgp_generate,
+            openpgp_import_secret,
+            openpgp_export,
+            openpgp_remove,
+            openpgp_people,
+            openpgp_forget,
+            openpgp_import_public,
+            openpgp_missing,
             desktop
         ])
         .run(tauri::generate_context!())

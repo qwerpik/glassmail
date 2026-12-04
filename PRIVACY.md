@@ -11,6 +11,7 @@ Nothing. glassmail has no account of its own, no analytics, no crash reporting a
 - **Your mail.** glassmail downloads your messages from the mail servers you add (over POP3 or IMAP) and keeps them in a folder on your device. It sends mail through the sending server (SMTP) of your account.
 - **Your password.** It is kept in the system's password store: the keyring on Linux, Credential Manager on Windows, and on Android an encrypted file whose key lives in the Android Keystore. It is only ever sent to your own mail servers to log in.
 - **Your settings.** They are kept in a settings file on your device.
+- **Encryption keys.** Your OpenPGP key stays on your device, locked with a passphrase that is kept in the system's password store. Other people's public keys, learnt from their mail or imported, are kept next to your mail. Only the public half of your key is ever sent, inside the mail you send.
 - **Addresses you write to.** Suggestions in the To, Cc and Bcc fields come from the mail already on your device.
 
 ## Connections glassmail makes

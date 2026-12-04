@@ -55,6 +55,38 @@ pub fn Compose(
     let closed = StoredValue::new(false);
     let to_box = NodeRef::<html::Input>::new();
     let body_box = NodeRef::<html::Textarea>::new();
+    // OpenPGP: None until asked; Some(None) when the account has no key;
+    // Some(Some(addresses without a key)) otherwise. `chose` once Encrypt was clicked.
+    let pgp = RwSignal::new(None::<Option<Vec<String>>>);
+    let chose = StoredValue::new(false);
+    let asks = StoredValue::new(0u64);
+    // Only who it's from and to matters here, not every keystroke.
+    let who = Memo::new(move |_| draft.with(|d| (d.account.clone(), recipients(&[&d.to, &d.cc, &d.bcc]))));
+    Effect::new(move |_| {
+        let (account, people) = who.get();
+        let n = asks.get_value() + 1;
+        asks.set_value(n);
+        set_timeout(
+            move || {
+                if asks.get_value() != n {
+                    return;
+                }
+                spawn_local(async move {
+                    let answer = api::openpgp_missing(&account, people.clone()).await.unwrap_or(None);
+                    if asks.get_value() != n {
+                        return;
+                    }
+                    // Encrypted by itself when everyone has a key, unless you decided.
+                    let ready = !people.is_empty() && answer.as_ref().is_some_and(Vec::is_empty);
+                    if !chose.get_value() || !ready {
+                        draft.update(|d| d.encrypt = ready && (d.encrypt || !chose.get_value()));
+                    }
+                    pgp.set(Some(answer));
+                });
+            },
+            std::time::Duration::from_millis(400),
+        );
+    });
 
     spawn_local(async move {
         let paths = draft.with_untracked(|d| d.attachments.clone());
@@ -428,6 +460,25 @@ pub fn Compose(
             })}
             {move || error.get().map(|e| view! { <p class="gm-probe is-error" role="alert">{e}</p> })}
             <footer class="gm-compose__foot">
+                {move || pgp.get().flatten().map(|missing| {
+                    let can = missing.is_empty() && who.with(|(_, people)| !people.is_empty());
+                    let tip = if missing.is_empty() { t("Encrypt and sign it with OpenPGP").to_string() } else { tf("No key for {}", &[&missing.join(", ")]) };
+                    view! {
+                        <button
+                            class="gm-btn gm-encrypt"
+                            aria-pressed=move || draft.with(|d| d.encrypt).to_string()
+                            disabled=!can
+                            data-tip=tip
+                            on:click=move |_| {
+                                chose.set_value(true);
+                                draft.update(|d| d.encrypt = !d.encrypt);
+                                changed();
+                            }
+                        >
+                            {move || if draft.with(|d| d.encrypt) { t("Encrypted") } else { t("Encrypt") }}
+                        </button>
+                    }
+                })}
                 <button class="gm-btn" on:click=attach>
                     <span class="gm-ico" inner_html=icons::svg("attach_file")></span>
                     {t("Attach")}
@@ -478,4 +529,21 @@ pub fn size(bytes: u64) -> String {
         b if b >= 1 << 10 => format!("{} KB", b >> 10),
         b => format!("{b} B"),
     }
+}
+
+/// The addresses in To, Cc and Bcc: `Name <a@b.c>` or a bare `a@b.c`.
+fn recipients(fields: &[&String]) -> Vec<String> {
+    fields
+        .iter()
+        .flat_map(|f| f.split([',', ';']))
+        .filter_map(|part| {
+            let part = part.trim();
+            let addr = match (part.rfind('<'), part.rfind('>')) {
+                (Some(a), Some(b)) if a < b => &part[a + 1..b],
+                _ => part,
+            };
+            let addr = addr.trim().to_lowercase();
+            (addr.contains('@') && !addr.contains(' ')).then_some(addr)
+        })
+        .collect()
 }

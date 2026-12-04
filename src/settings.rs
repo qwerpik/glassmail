@@ -18,6 +18,7 @@ enum Tab {
     Reading,
     Writing,
     Pictures,
+    Encryption,
     Keys,
 }
 
@@ -27,6 +28,7 @@ const TABS: &[(Tab, &str)] = &[
     (Tab::Reading, "Reading"),
     (Tab::Writing, "Writing"),
     (Tab::Pictures, "Pictures"),
+    (Tab::Encryption, "Encryption"),
     (Tab::Keys, "Keys"),
 ];
 
@@ -525,6 +527,7 @@ pub fn SettingsSheet(
                     Tab::Reading => reading().into_any(),
                     Tab::Writing => writing().into_any(),
                     Tab::Pictures => pictures().into_any(),
+                    Tab::Encryption => view! { <Encryption saved=saved /> }.into_any(),
                     Tab::Keys => shortcuts().into_any(),
                 }}
             </div>
@@ -553,5 +556,169 @@ fn blank() -> Account {
         check_minutes: 5,
         store: String::new(),
         smtp: Smtp::default(),
+    }
+}
+
+/// Settings, Encryption: each account's OpenPGP key (make, import, give
+/// away, remove) and the keys glassmail knows for other people.
+#[component]
+fn Encryption(saved: RwSignal<Option<Settings>>) -> impl IntoView {
+    // Only accounts already saved have an id to hang a key on.
+    let accounts: Vec<String> = saved.with_untracked(|s| s.as_ref().map(|s| s.accounts.iter().filter(|a| a.id.is_some()).map(|a| a.address.clone()).collect()).unwrap_or_default());
+    let own = RwSignal::new(HashMap::<String, Option<api::KeyInfo>>::new());
+    let people = RwSignal::new(Vec::<api::KeyInfo>::new());
+    let note = RwSignal::new(None::<Result<String, String>>);
+    // A secret key file picked for an account, waiting for its passphrase.
+    let importing = RwSignal::new(None::<(String, String)>);
+    let passphrase = RwSignal::new(String::new());
+    let removing = RwSignal::new(None::<String>);
+    let busy = RwSignal::new(false);
+
+    let reload = move || {
+        let accounts = saved.with_untracked(|s| s.as_ref().map(|s| s.accounts.iter().filter(|a| a.id.is_some()).map(|a| a.address.clone()).collect::<Vec<_>>()).unwrap_or_default());
+        spawn_local(async move {
+            let mut found = HashMap::new();
+            for a in accounts {
+                let key = api::openpgp_own(&a).await.ok().flatten();
+                found.insert(a, key);
+            }
+            own.set(found);
+            people.set(api::openpgp_people().await.unwrap_or_default());
+        });
+    };
+    reload();
+    let report = move |r: Result<String, String>| {
+        busy.set(false);
+        note.set(Some(r.map_err(|e| crate::i18n::said(&e))));
+        reload();
+    };
+    let make = move |account: String| {
+        busy.set(true);
+        note.set(Some(Ok(t("Making a key…").into())));
+        spawn_local(async move { report(api::openpgp_generate(&account).await.map(|_| t("Your key is ready. Mail you send now tells people your key.").into())) });
+    };
+    let pick_secret = move |account: String| {
+        spawn_local(async move {
+            if let Some(file) = api::pick_files().await.ok().and_then(|f| f.into_iter().next()) {
+                passphrase.set(String::new());
+                importing.set(Some((account, file.path)));
+            }
+        });
+    };
+    let finish_import = move || {
+        let Some((account, path)) = importing.get_untracked() else { return };
+        let pass = passphrase.get_untracked();
+        busy.set(true);
+        spawn_local(async move {
+            let r = api::openpgp_import_secret(&account, &path, &pass).await;
+            if r.is_ok() {
+                importing.set(None);
+            }
+            report(r.map(|_| t("Key imported").into()));
+        });
+    };
+    let export = move |account: String| spawn_local(async move { report(api::openpgp_export(&account).await.map(|p| tf("Saved {}", &[&p]))) });
+    let remove = move |account: String| {
+        if removing.get_untracked().as_deref() != Some(account.as_str()) {
+            removing.set(Some(account));
+            return;
+        }
+        removing.set(None);
+        spawn_local(async move { report(api::openpgp_remove(&account).await.map(|()| t("Key removed").into())) });
+    };
+    let import_public = move |_| {
+        spawn_local(async move {
+            if let Some(file) = api::pick_files().await.ok().and_then(|f| f.into_iter().next()) {
+                report(api::openpgp_import_public(&file.path).await.map(|found| tf("Key added for {}", &[&found.join(", ")])));
+            }
+        });
+    };
+    let forget = move |address: String| spawn_local(async move { report(api::openpgp_forget(&address).await.map(|()| t("Key forgotten").into())) });
+
+    view! {
+        <p class="gm-note">{t("With a key, glassmail signs and encrypts mail to people whose key it knows, and opens mail encrypted to you. It learns people's keys from their mail (Autocrypt) or from a file.")}</p>
+        {(accounts.is_empty()).then(|| view! { <p class="gm-note">{t("Save an account first.")}</p> })}
+        <ul class="gm-list-plain gm-pgp">
+            {accounts
+                .into_iter()
+                .map(|account| {
+                    let a = account.clone();
+                    let key = Memo::new(move |_| own.with(|o| o.get(&a).cloned().flatten()));
+                    let key = move || key.get();
+                    let (a1, a2, a3, a4, a5) = (account.clone(), account.clone(), account.clone(), account.clone(), account.clone());
+                    view! {
+                        <li>
+                            <span>
+                                {account.clone()}
+                                <small class="gm-pgp__print">{move || key().map(|k| k.fingerprint).unwrap_or_else(|| t("No key yet").into())}</small>
+                            </span>
+                            <span class="gm-row-actions">
+                                {move || match key() {
+                                    None => {
+                                        let (m, p) = (a1.clone(), a2.clone());
+                                        view! {
+                                            <button class="gm-btn gm-btn--tonal" disabled=move || busy.get() on:click=move |_| make(m.clone())>{t("Make a key")}</button>
+                                            <button class="gm-btn" on:click=move |_| pick_secret(p.clone())>{t("Import a key")}</button>
+                                        }
+                                        .into_any()
+                                    }
+                                    Some(_) => {
+                                        let (e, r, r2) = (a3.clone(), a4.clone(), a5.clone());
+                                        view! {
+                                            <button class="gm-btn" on:click=move |_| export(e.clone())>{t("Save public key")}</button>
+                                            <button class="gm-btn" on:click=move |_| remove(r.clone())>
+                                                {move || if removing.get().as_deref() == Some(r2.as_str()) { t("Remove for good?") } else { t("Remove") }}
+                                            </button>
+                                        }
+                                        .into_any()
+                                    }
+                                }}
+                            </span>
+                        </li>
+                    }
+                })
+                .collect_view()}
+        </ul>
+        {move || importing.get().map(|(account, _)| view! {
+            <label class="gm-field">
+                <span>{tf("Passphrase of the key for {}", &[&account])}</span>
+                <input type="password" placeholder=t("Empty if it has none") prop:value=move || passphrase.get() on:input=move |ev| passphrase.set(event_target_value(&ev)) />
+            </label>
+            <div class="gm-row-actions">
+                <button class="gm-btn" on:click=move |_| importing.set(None)>{t("Cancel")}</button>
+                <button class="gm-btn gm-btn--primary" disabled=move || busy.get() on:click=move |_| finish_import()>{t("Import")}</button>
+            </div>
+        })}
+        {move || note.get().map(|r| match r {
+            Ok(m) => view! { <p class="gm-probe is-ok" role="status">{m}</p> }.into_any(),
+            Err(e) => view! { <p class="gm-probe is-error" role="status">{e}</p> }.into_any(),
+        })}
+        <p>{t("Other people's keys")}</p>
+        {move || if people.with(Vec::is_empty) {
+            view! { <p class="gm-note">{t("None yet. They arrive with people's mail, or import one.")}</p> }.into_any()
+        } else {
+            view! {
+                <ul class="gm-list-plain gm-pgp">
+                    {people
+                        .get()
+                        .into_iter()
+                        .map(|k| {
+                            let gone = k.address.clone();
+                            let from = if k.source == "autocrypt" { t("from their mail") } else { t("from a file") };
+                            view! {
+                                <li>
+                                    <span>{k.address}<small class="gm-pgp__print">{format!("{} · {}", k.fingerprint, from)}</small></span>
+                                    <button class="gm-btn" on:click=move |_| forget(gone.clone())>{t("Forget")}</button>
+                                </li>
+                            }
+                        })
+                        .collect_view()}
+                </ul>
+            }
+            .into_any()
+        }}
+        <div class="gm-row-actions">
+            <button class="gm-link" on:click=import_public>{t("Import someone's key")}</button>
+        </div>
     }
 }

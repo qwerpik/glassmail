@@ -57,6 +57,8 @@ Search takes words (the start of a word is enough, accents don't matter) and the
 
 glassmail speaks English and Polish: Settings (`,`), Look, Language follows the system or picks one.
 
+**Encryption (OpenPGP).** Settings, Encryption makes a key for an account or imports one (from GnuPG, Thunderbird and the like). Mail you send then carries your key in an `Autocrypt:` header, and glassmail learns other people's keys the same way, or from a file. When everyone a message goes to has a key, it goes out encrypted and signed (PGP/MIME); the Encrypt button in the message turns that on or off. Mail encrypted to you opens as usual, with "Encrypted" and the signature's verdict next to the sender. Keys live in `openpgp/` in the data folder; the passphrase of your own key is in the system's password store.
+
 HTML mail is shown in a sandboxed frame without scripts. Pictures sent inside a message show; pictures from the internet stay blocked until you allow them for the message or the sender.
 
 For development, `GLASSMAIL_MAILDIR=/path` reads a Maildir as it is (no setup, no fetching), `GLASSMAIL_CONFIG_DIR` / `GLASSMAIL_DATA_DIR` move the settings and the store, and `GLASSMAIL_OFFLINE=1` never checks for mail. `design/demo-mail.py OUT [en|pl]` writes a made-up mailbox with two accounts for screenshots.

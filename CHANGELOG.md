@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **Encrypted mail (OpenPGP).** Make a key for an account or import yours in Settings, Encryption. glassmail learns people's keys from their mail (Autocrypt) or a file, opens mail encrypted to you, checks signatures, and sends encrypted and signed mail when everyone it goes to has a key. Tested against GnuPG in both directions.
+
 ## 0.7.0 (4 December 2026)
 
 The first public release.

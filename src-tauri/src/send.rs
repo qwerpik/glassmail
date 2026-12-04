@@ -36,6 +36,8 @@ use crate::{
 /// Servers commonly refuse more than 25 MB; base64 makes files a third bigger.
 pub(crate) const MAX_ATTACHMENTS: u64 = 18 * 1024 * 1024;
 static MADE: AtomicU64 = AtomicU64::new(0);
+/// Kept in a draft's own copy, so carrying on with it still means to encrypt.
+const ENCRYPT_HEADER: &str = "X-Glassmail-Encrypt";
 /// Kept in a draft's own copy, so carrying on with it still knows what it answers.
 const ORIGIN_HEADER: &str = "X-Glassmail-Origin";
 
@@ -62,6 +64,9 @@ pub struct Draft {
     /// The message it answers or forwards, marked replied (R) or forwarded (P) once sent.
     #[serde(default)]
     pub origin: Option<Origin>,
+    /// Send it OpenPGP-encrypted (and signed) to everyone it goes to.
+    #[serde(default)]
+    pub encrypt: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -124,7 +129,7 @@ pub fn new(account: &str) -> Result<Draft, String> {
 pub fn answer(account: &str, folder: &str, id: &str, mode: Mode) -> Result<Draft, String> {
     let config = config::get()?;
     let me = sender(&config, account)?;
-    let raw = maildir::raw(account, folder, id)?;
+    let raw = maildir::readable(account, folder, id)?;
     let msg = MessageParser::default().parse(&raw).ok_or("Could not read this message")?;
     let own: HashSet<String> = config.accounts.iter().map(|a| a.address.to_lowercase()).collect();
     let original = Original::read(&msg);
@@ -166,7 +171,7 @@ pub fn answer(account: &str, folder: &str, id: &str, mode: Mode) -> Result<Draft
 /// A draft from Drafts, to carry on writing.
 pub fn resume(account: &str, id: &str) -> Result<Draft, String> {
     let config = config::get()?;
-    let raw = maildir::raw(account, "Drafts", id)?;
+    let raw = maildir::readable(account, "Drafts", id)?;
     let msg = MessageParser::default().parse(&raw).ok_or("Could not read this draft")?;
     let original = Original::read(&msg);
     let me = match original.from_addr.filter(|from| !from.is_empty()) {
@@ -190,6 +195,7 @@ pub fn resume(account: &str, id: &str) -> Result<Draft, String> {
         attachments: extract_attachments(&msg, &config::cache_dir())?,
         saved: Some(SavedDraft { account: Some(account.into()), id: id.into() }),
         origin: Origin::from_message(&msg, account),
+        encrypt: msg.header_raw(ENCRYPT_HEADER).is_some_and(|v| v.trim() == "yes"),
     })
 }
 
@@ -389,14 +395,23 @@ fn build(draft: &Draft, me: &Account, kind: Kind, id: &str, date: SystemTime, qu
         // A draft may have nobody to send to yet; the envelope isn't used.
         b = b.envelope(Envelope::new(Some(address.clone()), if recipients.is_empty() { vec![address] } else { recipients }).map_err(|e| e.to_string())?);
     }
+    if kind == Kind::Draft && draft.encrypt {
+        b = b.raw_header(HeaderValue::new(HeaderName::new_from_ascii_str(ENCRYPT_HEADER), "yes".into()));
+    }
+    // Everyone learns the account's key from its mail (autocrypt.org).
+    if let Some(autocrypt) = crate::openpgp::autocrypt_header(me) {
+        b = b.raw_header(HeaderValue::new(HeaderName::new_from_ascii_str("Autocrypt"), autocrypt));
+    }
+    // Drafts stay readable here; what goes out (and its copy in Sent) is encrypted.
+    let seal = draft.encrypt && kind != Kind::Draft;
     let text = SinglePart::plain(draft.body.clone());
     let html = quote.and_then(|q| q.around(&draft.body));
     if draft.attachments.is_empty() {
-        return match html {
-            Some(html) => b.multipart(html.with_plain(text)),
-            None => b.singlepart(text),
-        }
-        .map_err(|e| e.to_string());
+        let body = match html {
+            Some(html) => Body::Multi(html.with_plain(text)),
+            None => Body::Single(text),
+        };
+        return finish(b, body, seal, me, &everyone(draft)?);
     }
     let mut total = 0;
     let mut parts = match html {
@@ -415,7 +430,39 @@ fn build(draft: &Draft, me: &Account, kind: Kind, id: &str, date: SystemTime, qu
     if total > MAX_ATTACHMENTS {
         return Err(format!("The attachments come to {} MB; most servers take about 18 MB at most", total / (1024 * 1024)));
     }
-    b.multipart(parts).map_err(|e| e.to_string())
+    finish(b, Body::Multi(parts), seal, me, &everyone(draft)?)
+}
+
+/// A message body: one part, or several.
+enum Body {
+    Single(SinglePart),
+    Multi(MultiPart),
+}
+
+/// Everyone a draft goes to (To, Cc and Bcc), by address.
+fn everyone(draft: &Draft) -> Result<Vec<String>, String> {
+    let mut all = Vec::new();
+    for list in [&draft.to, &draft.cc, &draft.bcc] {
+        all.extend(mailboxes(list)?.into_iter().map(|m| m.email.to_string()));
+    }
+    Ok(all)
+}
+
+/// The message with its body, or with the body encrypted as PGP/MIME (RFC 3156).
+fn finish(b: lettre::message::MessageBuilder, body: Body, seal: bool, me: &Account, recipients: &[String]) -> Result<Message, String> {
+    if !seal {
+        return match body {
+            Body::Single(p) => b.singlepart(p),
+            Body::Multi(p) => b.multipart(p),
+        }
+        .map_err(|e| e.to_string());
+    }
+    let entity = match &body {
+        Body::Single(p) => p.formatted(),
+        Body::Multi(p) => p.formatted(),
+    };
+    let armored = crate::openpgp::encrypt(me, recipients, &entity)?;
+    b.multipart(crate::openpgp::pgp_mime(armored)?).map_err(|e| e.to_string())
 }
 
 /// What a reply puts under your text: who wrote, then their words quoted.
@@ -506,7 +553,7 @@ impl HtmlBody {
 /// message it answers (None for plain mail, or when it's gone).
 fn html_quote(draft: &Draft) -> Option<HtmlQuote> {
     let origin = draft.origin.as_ref()?;
-    let raw = maildir::raw(origin.account(draft), &origin.folder, &origin.id).ok()?;
+    let raw = maildir::readable(origin.account(draft), &origin.folder, &origin.id).ok()?;
     let msg = MessageParser::default().parse(&raw)?;
     quote_of(&msg, &origin.flag, config::polish())
 }

@@ -62,6 +62,27 @@ pub struct Full {
     pub remote_images: bool,
     pub text: Option<String>,
     pub attachments: Vec<Attachment>,
+    #[serde(default)]
+    pub seal: Seal,
+}
+
+/// What reading found out about encryption and signatures (OpenPGP).
+#[derive(Clone, PartialEq, Default, Deserialize)]
+pub struct Seal {
+    pub encrypted: bool,
+    /// `valid`, `invalid`, `unknown`, or empty when not signed.
+    pub signature: String,
+    /// Encrypted to a key that isn't here.
+    pub locked: bool,
+}
+
+/// An OpenPGP key as Settings shows it.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct KeyInfo {
+    pub address: String,
+    pub fingerprint: String,
+    /// `own`, `autocrypt` or `file`.
+    pub source: String,
 }
 
 #[derive(Clone, PartialEq, Deserialize)]
@@ -276,6 +297,9 @@ pub struct Draft {
     /// Its copy in Drafts.
     pub saved: Option<SavedDraft>,
     pub origin: Option<Origin>,
+    /// Send it encrypted (OpenPGP).
+    #[serde(default)]
+    pub encrypt: bool,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -562,6 +586,63 @@ pub async fn send_draft(draft: Draft) -> Result<SendOutcome, String> {
 
 pub async fn pick_files() -> Result<Vec<FileInfo>, String> {
     call("pick_files", NoArgs {}).await
+}
+
+pub async fn openpgp_own(account: &str) -> Result<Option<KeyInfo>, String> {
+    call("openpgp_own", AccountArgs { account }).await
+}
+
+pub async fn openpgp_generate(account: &str) -> Result<KeyInfo, String> {
+    call("openpgp_generate", AccountArgs { account }).await
+}
+
+pub async fn openpgp_import_secret(account: &str, path: &str, passphrase: &str) -> Result<KeyInfo, String> {
+    #[derive(Serialize)]
+    struct Args<'a> {
+        account: &'a str,
+        path: &'a str,
+        passphrase: &'a str,
+    }
+    call("openpgp_import_secret", Args { account, path, passphrase }).await
+}
+
+/// Saves the account's public key to Downloads; returns the path.
+pub async fn openpgp_export(account: &str) -> Result<String, String> {
+    call("openpgp_export", AccountArgs { account }).await
+}
+
+pub async fn openpgp_remove(account: &str) -> Result<(), String> {
+    call("openpgp_remove", AccountArgs { account }).await
+}
+
+pub async fn openpgp_people() -> Result<Vec<KeyInfo>, String> {
+    call("openpgp_people", NoArgs {}).await
+}
+
+pub async fn openpgp_forget(address: &str) -> Result<(), String> {
+    #[derive(Serialize)]
+    struct Args<'a> {
+        address: &'a str,
+    }
+    call("openpgp_forget", Args { address }).await
+}
+
+pub async fn openpgp_import_public(path: &str) -> Result<Vec<String>, String> {
+    #[derive(Serialize)]
+    struct Args<'a> {
+        path: &'a str,
+    }
+    call("openpgp_import_public", Args { path }).await
+}
+
+/// None: the account has no key. Some(addresses without a key; empty = all set).
+pub async fn openpgp_missing(account: &str, recipients: Vec<String>) -> Result<Option<Vec<String>>, String> {
+    #[derive(Serialize)]
+    struct Args<'a> {
+        account: &'a str,
+        recipients: Vec<String>,
+    }
+    call("openpgp_missing", Args { account, recipients }).await
 }
 
 pub async fn file_info(paths: Vec<String>) -> Vec<FileInfo> {

@@ -674,6 +674,22 @@ kbd {
   font: 600 12px/22px var(--font-sans);
   color: var(--on-surface-variant);
 }
+.gm-pgp li { align-items: center; gap: 12px; }
+.gm-pgp li > span:first-child { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.gm-pgp__print { font: 500 12px/18px var(--font-mono); color: var(--on-surface-variant); }
+/* The Encrypt switch while writing: filled when on. */
+.gm-encrypt[aria-pressed="true"] { background-color: var(--primary-container); color: var(--on-primary-container); }
+/* OpenPGP: encrypted, and the signature's verdict. */
+.gm-seal {
+  padding: 0 10px;
+  border-radius: var(--shape-full);
+  background: var(--surface-container-highest);
+  color: var(--on-surface-variant);
+  font: 700 12px/22px var(--font-sans);
+  font-variation-settings: "ROND" 100;
+}
+.gm-seal.is-encrypted, .gm-seal.is-valid { background: var(--primary-container); color: var(--on-primary-container); }
+.gm-seal.is-invalid { background: var(--error-container); color: var(--on-error-container); }
 .gm-msg__snippet { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--on-surface-variant); }
 /* An open message has its full date with the people it's between. */
 .gm-msg.is-open .gm-msg__date { display: none; }

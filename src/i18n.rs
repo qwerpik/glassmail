@@ -197,6 +197,9 @@ pub fn said(text: &str) -> String {
 
 /// Whole backend messages.
 const SAID: &[(&str, &str)] = &[
+    ("Make or import a key for this account first (Settings, Encryption)", "Najpierw utwórz albo zaimportuj klucz dla tego konta (Ustawienia, Szyfrowanie)"),
+    ("That passphrase doesn't unlock this key", "To hasło nie otwiera tego klucza"),
+    ("This key has no email address in it", "W tym kluczu nie ma adresu e-mail"),
     ("Add someone to send it to", "Dodaj odbiorcę"),
     ("Add an account in Settings to send mail", "Dodaj konto w Ustawieniach, żeby wysyłać pocztę"),
     ("Every account needs an email address", "Każde konto potrzebuje adresu e-mail"),
@@ -216,6 +219,12 @@ const SAID_START: &[(&str, &str)] = &[
     ("Sent, but the copy couldn't be saved in Sent: ", "Wysłano, ale nie udało się zapisać kopii w Wysłanych: "),
     ("Sent, but the old draft couldn't be removed: ", "Wysłano, ale nie udało się usunąć starego szkicu: "),
     ("Check the addresses: ", "Sprawdź adresy: "),
+    ("There's no key for ", "Brak klucza dla "),
+    ("This key isn't for ", "Ten klucz nie jest dla "),
+    ("Not an OpenPGP secret key: ", "To nie jest prywatny klucz OpenPGP: "),
+    ("Not an OpenPGP public key: ", "To nie jest publiczny klucz OpenPGP: "),
+    ("This key doesn't check out: ", "Ten klucz się nie zgadza: "),
+    ("Encrypting failed: ", "Szyfrowanie się nie udało: "),
     ("Can't attach ", "Nie da się załączyć "),
     ("Can't use ", "Nie da się użyć "),
     ("The search index can't be opened: ", "Nie da się otworzyć indeksu wyszukiwania: "),
@@ -539,6 +548,48 @@ fn pl(en: &str) -> Option<&'static str> {
         "Skip" => "Pomiń",
         "Done" => "Gotowe",
         "Next" => "Dalej",
+        // Encryption (OpenPGP)
+        "Encryption" => "Szyfrowanie",
+        "Encrypted" => "Zaszyfrowana",
+        "Encrypt" => "Szyfruj",
+        "Encrypted message" => "Zaszyfrowana wiadomość",
+        "Encrypt and sign it with OpenPGP" => "Zaszyfruj i podpisz przez OpenPGP",
+        "No key for {}" => "Brak klucza dla {}",
+        "Only you and the people it was sent to can read this" => "Przeczytać ją możesz tylko ty i jej odbiorcy",
+        "Signature checked" => "Podpis sprawdzony",
+        "Signed with the key glassmail knows for this sender" => "Podpisana kluczem, który glassmail zna dla tego nadawcy",
+        "Signature doesn’t match" => "Podpis się nie zgadza",
+        "The message changed after it was signed, or someone else signed it" => "Wiadomość zmieniła się po podpisaniu albo podpisał ją ktoś inny",
+        "Signed" => "Podpisana",
+        "Signed, but the sender’s key isn’t known here yet, or uses an outdated method" => "Podpisana, ale klucza nadawcy tu jeszcze nie ma albo podpis używa przestarzałej metody",
+        "This message is encrypted to a key that isn’t on this device. Import your key in Settings, Encryption." => {
+            "Ta wiadomość jest zaszyfrowana kluczem, którego nie ma na tym urządzeniu. Zaimportuj swój klucz w Ustawieniach, w zakładce Szyfrowanie."
+        }
+        "With a key, glassmail signs and encrypts mail to people whose key it knows, and opens mail encrypted to you. It learns people's keys from their mail (Autocrypt) or from a file." => {
+            "Z kluczem glassmail podpisuje i szyfruje pocztę do osób, których klucz zna, i otwiera pocztę zaszyfrowaną do ciebie. Klucze innych poznaje z ich poczty (Autocrypt) albo z pliku."
+        }
+        "Save an account first." => "Najpierw zapisz konto.",
+        "No key yet" => "Brak klucza",
+        "Make a key" => "Utwórz klucz",
+        "Import a key" => "Zaimportuj klucz",
+        "Save public key" => "Zapisz klucz publiczny",
+        "Remove for good?" => "Usunąć na zawsze?",
+        "Making a key…" => "Tworzę klucz…",
+        "Your key is ready. Mail you send now tells people your key." => "Klucz gotowy. Poczta, którą teraz wyślesz, przekaże go odbiorcom.",
+        "Key imported" => "Zaimportowano klucz",
+        "Saved {}" => "Zapisano {}",
+        "Key removed" => "Usunięto klucz",
+        "Key added for {}" => "Dodano klucz dla {}",
+        "Key forgotten" => "Zapomniano klucz",
+        "Passphrase of the key for {}" => "Hasło klucza dla {}",
+        "Empty if it has none" => "Puste, jeśli go nie ma",
+        "Import" => "Importuj",
+        "Other people's keys" => "Klucze innych osób",
+        "None yet. They arrive with people's mail, or import one." => "Na razie żadnych. Przychodzą z pocztą od innych albo możesz zaimportować plik.",
+        "from their mail" => "z ich poczty",
+        "from a file" => "z pliku",
+        "Forget" => "Zapomnij",
+        "Import someone's key" => "Zaimportuj czyjś klucz",
         _ => return None,
     })
 }
