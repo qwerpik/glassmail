@@ -91,11 +91,17 @@ struct FileInfo {
 }
 
 #[tauri::command]
-async fn setup_state() -> Result<SetupState, String> {
-    blocking(|| {
+async fn setup_state(app: AppHandle) -> Result<SetupState, String> {
+    #[cfg(not(target_os = "android"))]
+    let _ = &app;
+    blocking(move || {
         let config = config::get();
         let configured = std::env::var_os("GLASSMAIL_MAILDIR").is_some()
             || config.as_ref().is_ok_and(|c| !c.accounts.is_empty() || c.maildir.is_some());
+        #[cfg(target_os = "android")]
+        if config.as_ref().is_ok_and(|c| !c.accounts.is_empty()) {
+            request_notifications(&app);
+        }
         Ok(SetupState {
             configured,
             error: config.as_ref().err().cloned(),
@@ -155,8 +161,11 @@ async fn finish_setup(app: AppHandle, request: SetupRequest) -> Result<import::I
             c.look.theme = request.theme;
         })?;
         #[cfg(target_os = "android")]
-        if request.account.is_some() {
-            request_notifications(&app);
+        {
+            if request.account.is_some() {
+                request_notifications(&app);
+            }
+            android::sync_background_check();
         }
         watch_all(app);
         wake();
@@ -222,8 +231,11 @@ async fn save_settings(app: AppHandle, settings: config::Config, passwords: Hash
         let first_account = before.accounts.is_empty() && !settings.accounts.is_empty();
         config::update(|c| *c = settings)?;
         #[cfg(target_os = "android")]
-        if first_account {
-            request_notifications(&app);
+        {
+            if first_account {
+                request_notifications(&app);
+            }
+            android::sync_background_check();
         }
         watch_all(app);
         wake();
@@ -626,7 +638,9 @@ fn checker(app: AppHandle, wake: mpsc::Receiver<CheckRequest>) {
             .collect();
         // GLASSMAIL_MAILDIR reads a Maildir as it is; GLASSMAIL_OFFLINE never fetches (demos, tests).
         let offline = std::env::var_os("GLASSMAIL_MAILDIR").is_some() || std::env::var_os("GLASSMAIL_OFFLINE").is_some();
-        if !due.is_empty() && !offline {
+        if !due.is_empty() && !offline
+            && let Some(_guard) = fetch::try_lock_check()
+        {
             publish(&app, MailStatus::Checking);
             let (mut new, mut errors) = (Vec::new(), Vec::new());
             for account in due {
@@ -701,7 +715,10 @@ pub fn run() {
             #[cfg(mobile)]
             config::init_dirs(app.handle())?;
             #[cfg(target_os = "android")]
-            tls::init_android()?;
+            {
+                tls::init_android()?;
+                android::sync_background_check();
+            }
             let (tx, rx) = mpsc::channel();
             let _ = WAKE.set(Mutex::new(tx));
             let handle = app.handle().clone();

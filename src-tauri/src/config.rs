@@ -27,12 +27,13 @@ pub fn init_dirs(app: &tauri::AppHandle) -> tauri::Result<()> {
     use tauri::Manager;
 
     let path = app.path();
-    let _ = APP_DIRS.set(AppDirs {
-        config: path.app_config_dir()?,
-        data: path.app_data_dir()?,
-        cache: path.app_cache_dir()?,
-    });
+    init_dirs_from_paths(path.app_config_dir()?, path.app_data_dir()?, path.app_cache_dir()?);
     Ok(())
+}
+
+#[cfg(mobile)]
+pub fn init_dirs_from_paths(config: PathBuf, data: PathBuf, cache: PathBuf) {
+    let _ = APP_DIRS.set(AppDirs { config, data, cache });
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -178,6 +179,15 @@ pub fn set_webview_language(polish: bool) {
     }
 }
 
+#[cfg(target_os = "android")]
+pub fn set_webview_language_if_unset(polish: bool) {
+    if let Ok(mut language) = WEBVIEW_POLISH.write()
+        && language.is_none()
+    {
+        *language = Some(polish);
+    }
+}
+
 /// Whether the interface (and what glassmail writes into mail) is in Polish.
 pub fn polish() -> bool {
     get().map_or(Language::Auto, |c| c.look.language).polish()
@@ -212,11 +222,18 @@ pub struct Reading {
     /// One row per conversation, with its messages together in the reading pane.
     #[serde(default = "yes")]
     pub conversations: bool,
+    /// Android only: check mail periodically in the background via WorkManager.
+    #[serde(default = "yes")]
+    pub background_check: bool,
 }
 
 impl Default for Reading {
     fn default() -> Self {
-        Reading { mark_read: MarkRead::default(), conversations: true }
+        Reading {
+            mark_read: MarkRead::default(),
+            conversations: true,
+            background_check: true,
+        }
     }
 }
 
@@ -459,5 +476,21 @@ mod tests {
         assert_eq!(first, format!("{taken}-1"));
         assert_eq!(second, format!("{taken}-2"));
         assert!(legacy.is_dir());
+    }
+
+    #[test]
+    fn old_reading_config_defaults_background_check_on() {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("config.toml");
+        fs::write(&path, "[reading]\nconversations = false\n").unwrap();
+        let loaded = load(&path, scratch.path()).unwrap();
+        assert!(!loaded.reading.conversations);
+        assert!(loaded.reading.background_check);
+
+        let mut updated = loaded.clone();
+        updated.reading.background_check = false;
+        write(&path, &updated).unwrap();
+        let reloaded = load(&path, scratch.path()).unwrap();
+        assert!(!reloaded.reading.background_check);
     }
 }

@@ -389,6 +389,19 @@ pub fn SettingsSheet(
             }
         };
         view! {
+            {on_android().then(|| view! {
+                <label class="gm-check">
+                    <input
+                        type="checkbox"
+                        prop:checked=move || draft.with(|d| d.reading.background_check)
+                        on:change=move |_| draft.update(|d| d.reading.background_check = !d.reading.background_check)
+                    />
+                    <span>
+                        {t("Check for mail in the background")}
+                        <small>{t("Android runs checks at least 15 minutes apart and may delay them in battery saver")}</small>
+                    </span>
+                </label>
+            })}
             <label class="gm-check">
                 <input
                     type="checkbox"
@@ -554,6 +567,13 @@ pub fn SettingsSheet(
         </section>
     }
     .into_any()
+}
+
+/// Whether the interface is running inside Android's WebView.
+fn on_android() -> bool {
+    web_sys::window()
+        .and_then(|w| w.navigator().user_agent().ok())
+        .is_some_and(|ua| ua.contains("Android"))
 }
 
 /// A new account in the Accounts tab; the address fills in the servers.

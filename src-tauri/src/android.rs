@@ -19,10 +19,23 @@ use tauri::{
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_fs::{FilePath, FsExt, OpenOptions};
 
-use crate::{FileInfo, SavedAttachment, config, safe_name, send::MAX_ATTACHMENTS};
+use jni::{
+    EnvUnowned, JavaVM, jni_sig, jni_str,
+    objects::{Global, JClass, JObject, JObjectArray, JString, JValue},
+    sys::jboolean,
+};
+
+use crate::{FileInfo, SavedAttachment, config, fetch, safe_name, secrets, send::MAX_ATTACHMENTS};
 
 static PLATFORM: OnceLock<PluginHandle<Wry>> = OnceLock::new();
+static WORKER_CONTEXT: OnceLock<WorkerContext> = OnceLock::new();
 static PICKS: AtomicU64 = AtomicU64::new(0);
+
+struct WorkerContext {
+    vm: JavaVM,
+    app_context: Global<JObject<'static>>,
+    credential_store: Global<JClass<'static>>,
+}
 
 pub fn plugin() -> TauriPlugin<Wry> {
     Builder::new("glassmail-android")
@@ -48,15 +61,148 @@ pub fn store(address: &str, password: &str) -> Result<(), String> {
 }
 
 pub fn password(address: &str) -> Result<String, String> {
-    #[derive(Deserialize)]
-    struct Password {
-        password: String,
-    }
+    if let Some(platform) = PLATFORM.get() {
+        #[derive(Deserialize)]
+        struct Password {
+            password: String,
+        }
 
-    platform()
-        .run_mobile_plugin::<Password>("readPassword", serde_json::json!({"address": address}))
-        .map(|response| response.password)
-        .map_err(|e| e.to_string())
+        return platform
+            .run_mobile_plugin::<Password>("readPassword", serde_json::json!({"address": address}))
+            .map(|response| response.password)
+            .map_err(|e| e.to_string());
+    }
+    read_password_jni(address)
+}
+
+pub fn sync_background_check() {
+    let Ok(cfg) = config::get() else { return };
+    let enabled = cfg.reading.background_check && !cfg.accounts.is_empty();
+    let interval = cfg
+        .accounts
+        .iter()
+        .map(|a| a.check_minutes)
+        .min()
+        .unwrap_or(15)
+        .max(15);
+    let _ = platform().run_mobile_plugin::<()>(
+        "scheduleBackgroundCheck",
+        serde_json::json!({"enabled": enabled, "intervalMinutes": interval}),
+    );
+}
+
+fn read_password_jni(address: &str) -> Result<String, String> {
+    let ctx = WORKER_CONTEXT
+        .get()
+        .ok_or_else(|| "Android worker context not initialized".to_string())?;
+    ctx.vm
+        .attach_current_thread_for_scope(|env| -> Result<String, jni::errors::Error> {
+            let addr = JString::from_str(env, address)?;
+            let value = match env.call_static_method(
+                &ctx.credential_store,
+                jni_str!("readPassword"),
+                jni_sig!((android.content.Context, java.lang.String) -> java.lang.String),
+                &[JValue::Object(&ctx.app_context), JValue::Object(&addr)],
+            ) {
+                Ok(v) => v,
+                Err(err) => {
+                    if env.exception_check() {
+                        env.exception_clear();
+                    }
+                    return Err(err);
+                }
+            };
+            let result = value.l()?;
+            let text = env.cast_local::<JString>(result)?;
+            text.try_to_string(env)
+        })
+        .map_err(|e| format!("Couldn't read the password from Android Keystore: {e}"))
+}
+
+fn init_worker_context<'a>(
+    env: &mut jni::Env<'_>,
+    context: &JObject<'_>,
+) -> Result<&'a WorkerContext, jni::errors::Error> {
+    if let Some(existing) = WORKER_CONTEXT.get() {
+        return Ok(existing);
+    }
+    let vm = env.get_java_vm()?;
+    let app_ctx = env
+        .call_method(
+            context,
+            jni_str!("getApplicationContext"),
+            jni_sig!(() -> android.content.Context),
+            &[],
+        )?
+        .l()?;
+    let app_ref = if app_ctx.is_null() { context } else { &app_ctx };
+    let app_context = env.new_global_ref(app_ref)?;
+    let cred_class = env.find_class(jni_str!("io/github/qwerpik/glassmail/CredentialStore"))?;
+    let credential_store = env.new_global_ref(cred_class)?;
+    let _ = WORKER_CONTEXT.set(WorkerContext {
+        vm,
+        app_context,
+        credential_store,
+    });
+    Ok(WORKER_CONTEXT.get().expect("worker context initialized"))
+}
+
+fn background_check() -> (bool, Vec<String>) {
+    let Ok(cfg) = config::get() else {
+        return (false, Vec::new());
+    };
+    let polish = cfg.look.language.polish();
+    let offline =
+        std::env::var_os("GLASSMAIL_MAILDIR").is_some() || std::env::var_os("GLASSMAIL_OFFLINE").is_some();
+    if offline || !cfg.reading.background_check || cfg.accounts.is_empty() {
+        return (polish, Vec::new());
+    }
+    let Some(_guard) = fetch::try_lock_check() else {
+        return (polish, Vec::new());
+    };
+    let mut new = Vec::new();
+    for account in &cfg.accounts {
+        if let Ok(report) = secrets::password(&account.address).and_then(|p| fetch::check(account, &p)) {
+            new.extend(report.new);
+        }
+    }
+    (polish, new)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_qwerpik_glassmail_MailCheckBridge_checkMail<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    context: JObject<'caller>,
+    config_dir: JString<'caller>,
+    data_dir: JString<'caller>,
+    cache_dir: JString<'caller>,
+    system_polish: jboolean,
+) -> JObjectArray<'caller, JString<'caller>> {
+    unowned_env
+        .with_env(|env| -> Result<JObjectArray<'caller, JString<'caller>>, jni::errors::Error> {
+            let ctx = init_worker_context(env, &context)?;
+            let app_local = env.new_local_ref(&ctx.app_context)?;
+            crate::tls::init_android_with_env(env, app_local)?;
+
+            let config_path = config_dir.try_to_string(env)?;
+            let data_path = data_dir.try_to_string(env)?;
+            let cache_path = cache_dir.try_to_string(env)?;
+            config::init_dirs_from_paths(config_path.into(), data_path.into(), cache_path.into());
+            config::set_webview_language_if_unset(system_polish);
+
+            let (polish, new) = background_check();
+            let empty = JString::from_str(env, "")?;
+            let out = JObjectArray::<JString>::new(env, 1 + new.len(), &empty)?;
+            let lang = JString::from_str(env, if polish { "pl" } else { "en" })?;
+            out.set_element(env, 0, &lang)?;
+            for (idx, item) in new.iter().enumerate() {
+                let s = JString::from_str(env, item)?;
+                out.set_element(env, idx + 1, &s)?;
+            }
+            Ok(out)
+        })
+        .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
 }
 
 pub fn trust_roots() -> Vec<Certificate> {

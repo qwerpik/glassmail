@@ -215,6 +215,8 @@ pub struct Reading {
     pub mark_read: MarkRead,
     #[serde(default = "yes")]
     pub conversations: bool,
+    #[serde(default = "yes")]
+    pub background_check: bool,
 }
 
 fn yes() -> bool {
