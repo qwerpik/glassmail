@@ -308,7 +308,11 @@ fn finish_send(draft: &Draft, account: &str, record: &Message) -> SendOutcome {
 
 /// Logs in to the sending server and leaves, to check the settings.
 pub fn test(account: &Account, password: &str) -> Result<String, String> {
-    match transport(account, password)?.test_connection() {
+    test_with_timeout(account, password, Duration::from_secs(30))
+}
+
+pub fn test_with_timeout(account: &Account, password: &str, timeout: Duration) -> Result<String, String> {
+    match transport_with_timeout(account, password, timeout)?.test_connection() {
         Ok(true) => Ok(format!("Sending through {} works.", account.smtp.host)),
         Ok(false) => Err(format!("{} didn't answer", account.smtp.host)),
         Err(e) => Err(smtp_error(account, e)),
@@ -316,7 +320,12 @@ pub fn test(account: &Account, password: &str) -> Result<String, String> {
 }
 
 fn transport(account: &Account, password: &str) -> Result<SmtpTransport, String> {
+    transport_with_timeout(account, password, Duration::from_secs(30))
+}
+
+fn transport_with_timeout(account: &Account, password: &str, timeout: Duration) -> Result<SmtpTransport, String> {
     let smtp = &account.smtp;
+    let username = if smtp.username.is_empty() { &account.username } else { &smtp.username };
     let parameters = tls::smtp_parameters(&smtp.host).map_err(|e| format!("Can't use {}: {e}", smtp.host))?;
     let tls = match smtp.security {
         Security::Tls => Tls::Wrapper(parameters),
@@ -325,8 +334,8 @@ fn transport(account: &Account, password: &str) -> Result<SmtpTransport, String>
     Ok(SmtpTransport::builder_dangerous(&smtp.host)
         .tls(tls)
         .port(smtp.port)
-        .credentials(Credentials::new(account.username.clone(), password.to_string()))
-        .timeout(Some(Duration::from_secs(30)))
+        .credentials(Credentials::new(username.clone(), password.to_string()))
+        .timeout(Some(timeout))
         .build())
 }
 

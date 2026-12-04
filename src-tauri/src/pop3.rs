@@ -17,14 +17,17 @@ pub struct Pop3 {
 
 impl Pop3 {
     pub fn connect(host: &str, port: u16, security: Security) -> Result<Pop3, String> {
-        let addr = (host, port)
+        Self::connect_with_timeout(host, port, security, TIMEOUT)
+    }
+
+    pub fn connect_with_timeout(host: &str, port: u16, security: Security, timeout: Duration) -> Result<Pop3, String> {
+        let mut addresses = (host, port)
             .to_socket_addrs()
-            .map_err(|e| format!("Can't find {host}: {e}"))?
-            .next()
-            .ok_or_else(|| format!("Can't find {host}"))?;
-        let tcp = TcpStream::connect_timeout(&addr, TIMEOUT).map_err(|e| format!("Can't reach {host}:{port}: {e}"))?;
-        tcp.set_read_timeout(Some(TIMEOUT)).ok();
-        tcp.set_write_timeout(Some(TIMEOUT)).ok();
+            .map_err(|e| format!("Can't find {host}: {e}"))?;
+        let tcp = addresses.find_map(|addr| TcpStream::connect_timeout(&addr, timeout).ok())
+            .ok_or_else(|| format!("Can't reach {host}:{port}"))?;
+        tcp.set_read_timeout(Some(timeout)).ok();
+        tcp.set_write_timeout(Some(timeout)).ok();
         let tcp = match security {
             Security::Tls => tcp,
             Security::Starttls => {

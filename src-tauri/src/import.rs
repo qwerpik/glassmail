@@ -191,6 +191,7 @@ fn evolution_accounts(sources: &Path) -> Vec<FoundAccount> {
             let transport = identity.and_then(|i| all.get(&get(i, "Mail Submission", "TransportUid")));
             let smtp = transport.map(|t| Smtp {
                 host: get(t, "Authentication", "Host"),
+                username: get(t, "Authentication", "User"),
                 port: get(t, "Authentication", "Port").parse().unwrap_or(465),
                 security: if get(t, "Security", "Method") == "starttls-on-standard-port" { Security::Starttls } else { Security::Tls },
             });
@@ -212,6 +213,7 @@ fn evolution_accounts(sources: &Path) -> Vec<FoundAccount> {
                     check_minutes: 5,
                     store: "mail".into(),
                     smtp: Smtp::default(),
+                    auto_encrypt: None,
             };
             account.smtp = smtp.filter(|s| !s.host.is_empty()).unwrap_or_else(|| account.guess_smtp());
             Some(FoundAccount {

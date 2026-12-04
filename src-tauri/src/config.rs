@@ -89,9 +89,12 @@ pub struct Account {
     /// The server that sends its mail; an empty host is filled in on load.
     #[serde(default)]
     pub smtp: Smtp,
+    /// Unset keeps the existing behavior for accounts that already have a key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_encrypt: Option<bool>,
 }
 
-/// Sending uses the account's user name and password.
+/// Sending shares the incoming password and can override its user name.
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Smtp {
     #[serde(default)]
@@ -100,11 +103,13 @@ pub struct Smtp {
     pub port: u16,
     #[serde(default = "default_smtp_security")]
     pub security: Security,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub username: String,
 }
 
 impl Default for Smtp {
     fn default() -> Self {
-        Smtp { host: String::new(), port: default_smtp_port(), security: default_smtp_security() }
+        Smtp { host: String::new(), port: default_smtp_port(), security: default_smtp_security(), username: String::new() }
     }
 }
 
@@ -120,7 +125,7 @@ impl Account {
             .iter()
             .find_map(|p| self.host.strip_prefix(p))
             .map_or_else(|| self.host.clone(), |rest| format!("smtp.{rest}"));
-        Smtp { host, ..Smtp::default() }
+        Smtp { host, ..self.smtp.clone() }
     }
 }
 
@@ -131,7 +136,7 @@ pub struct Writing {
     pub signature: String,
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Protocol {
     /// Download, keep for `keep_days` on the server, then delete there.
@@ -141,7 +146,7 @@ pub enum Protocol {
     Imap,
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[serde(rename_all = "lowercase")]
 pub enum Security {
     /// TLS from the first byte (POP3 995, IMAP 993, SMTP 465).
@@ -160,6 +165,8 @@ pub struct Look {
     /// The interface's language; `auto` follows the system.
     #[serde(default)]
     pub language: Language,
+    #[serde(default)]
+    pub advanced: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug, Default)]
@@ -211,7 +218,7 @@ impl Language {
 
 impl Default for Look {
     fn default() -> Self {
-        Look { theme: Theme::default(), dark_mail: true, language: Language::default() }
+        Look { theme: Theme::default(), dark_mail: true, language: Language::default(), advanced: false }
     }
 }
 
@@ -460,6 +467,9 @@ mod tests {
         assert!(first.accounts[0].id.is_some());
         assert_eq!(first.accounts[0].id, second.accounts[0].id);
         assert_eq!(second.accounts[0].store, "mail");
+        assert!(!second.look.advanced);
+        assert!(second.accounts[0].auto_encrypt.is_none());
+        assert!(second.accounts[0].smtp.username.is_empty());
     }
 
     #[test]

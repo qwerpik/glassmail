@@ -251,15 +251,25 @@ pub fn save_attachment(
     name: &str,
     bytes: &[u8],
 ) -> Result<Option<SavedAttachment>, String> {
+    save_document(app, name, bytes, "Save attachment", "Attachment")
+}
+
+pub fn save_document(
+    app: &AppHandle,
+    name: &str,
+    bytes: &[u8],
+    title: &str,
+    file_type: &str,
+) -> Result<Option<SavedAttachment>, String> {
     let mime = mime_guess::from_path(name)
         .first_or_octet_stream()
         .to_string();
     let Some(path) = app
         .dialog()
         .file()
-        .set_title("Save attachment")
+        .set_title(title)
         .set_file_name(name)
-        .add_filter("Attachment", &[mime.as_str()])
+        .add_filter(file_type, &[mime.as_str()])
         .blocking_save_file()
     else {
         return Ok(None);

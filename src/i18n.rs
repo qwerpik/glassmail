@@ -476,6 +476,64 @@ fn pl(en: &str) -> Option<&'static str> {
         "Send (Ctrl+Enter)" => "Wyślij (Ctrl+Enter)",
         "Sending…" => "Wysyłanie…",
         "Send" => "Wyślij",
+        // Simple setup and Settings
+        "Your name (optional)" => "Imię i nazwisko (opcjonalnie)",
+        "Looking for your mail server…" => "Szukam serwera poczty…",
+        "Checking your password…" => "Sprawdzam hasło…",
+        "Advanced setup" => "Konfiguracja zaawansowana",
+        "Simple setup" => "Prosta konfiguracja",
+        "IMAP" => "IMAP",
+        "POP3" => "POP3",
+        "TLS" => "TLS",
+        "STARTTLS" => "STARTTLS",
+        "Use the usual sending server" => "Domyślny serwer wysyłania",
+        "Incoming security" => "Szyfrowanie połączenia przy odbiorze",
+        "Sending user name" => "Nazwa użytkownika przy wysyłaniu",
+        "Check your email address and try again." => "Sprawdź adres e-mail i spróbuj ponownie.",
+        "That password didn’t work" => "To hasło nie zadziałało",
+        "glassmail couldn’t find your mail server. Ask your provider for its settings, or use Advanced setup." => {
+            "glassmail nie znalazł serwera poczty. Poproś dostawcę poczty o ustawienia albo otwórz konfigurację zaawansowaną."
+        }
+        "glassmail couldn’t connect to your mail server. Try again in a moment." => {
+            "glassmail nie połączył się z serwerem poczty. Spróbuj za chwilę."
+        }
+        "To use Proton Mail with glassmail, set up Proton Mail Bridge first, then use Advanced setup." => {
+            "Aby używać poczty Proton Mail w glassmail, skonfiguruj najpierw Proton Mail Bridge, a potem otwórz konfigurację zaawansowaną."
+        }
+        "Get Proton Mail Bridge" => "Pobierz Proton Mail Bridge",
+        "Turn on 2-Step Verification in your Google account, then create an app password for glassmail." => {
+            "Włącz weryfikację dwuetapową na koncie Google, a potem utwórz hasło do aplikacji glassmail."
+        }
+        "Open Sign-In and Security in your Apple Account and create an app-specific password." => {
+            "Na koncie Apple otwórz „Logowanie i zabezpieczenia” i utwórz hasło do aplikacji."
+        }
+        "Open Account Security in Yahoo and choose Create app password." => {
+            "Otwórz ustawienia bezpieczeństwa konta Yahoo i wybierz opcję utworzenia hasła do aplikacji."
+        }
+        "Paste that password here and try again." => "Wklej tutaj to hasło i spróbuj ponownie.",
+        "If Microsoft offers app passwords for your account, turn on two-step verification, create an app password and paste it here." => {
+            "Jeśli twoje konto Microsoft pozwala tworzyć hasła do aplikacji, włącz weryfikację dwuetapową, utwórz hasło i wklej je tutaj."
+        }
+        "If that fails, your account may require Microsoft sign-in, which glassmail can’t use yet." => {
+            "Jeśli to nie pomoże, twoje konto może wymagać logowania przez Microsoft, którego glassmail jeszcze nie obsługuje."
+        }
+        "Open password settings" => "Otwórz ustawienia hasła",
+        "Use {} from {}" => "Użyj konta {} z aplikacji {}",
+        "Open mail saved on this device" => "Otwórz pocztę zapisaną na tym urządzeniu",
+        "Your inbox is ready." => "Twoja skrzynka jest gotowa.",
+        "Copying your old mail…" => "Kopiuję twoją starą pocztę…",
+        "That account is already here." => "To konto jest już dodane.",
+        "Change password" => "Zmień hasło",
+        "New password" => "Nowe hasło",
+        "Check new password" => "Sprawdź nowe hasło",
+        "Remove account" => "Usuń konto",
+        "Add another account" => "Dodaj kolejne konto",
+        "Save to finish adding your account." => "Zapisz, żeby dodać konto.",
+        "Save to use the new password." => "Zapisz, żeby zacząć używać nowego hasła.",
+        "Like my device" => "Jak na urządzeniu",
+        "Show advanced settings" => "Pokaż ustawienia zaawansowane",
+        "Encrypt mail when I can" => "Szyfruj pocztę, gdy to możliwe",
+        "Add an account to use encryption." => "Dodaj konto, żeby szyfrować pocztę.",
         // First run
         "POP3 and IMAP" => "POP3 i IMAP",
         "Your theme’s colours" => "Kolory twojego motywu",
@@ -489,6 +547,7 @@ fn pl(en: &str) -> Option<&'static str> {
         "Only read an existing mail folder" => "Tylko czytaj istniejący folder poczty",
         "Back" => "Wstecz",
         "Continue" => "Dalej",
+        "Try again" => "Spróbuj ponownie",
         "Step {} of {}" => "Krok {} z {}",
         "Gmail: pick IMAP below and use an app password (Google Account, Security, App passwords). " => {
             "Gmail: wybierz poniżej IMAP i użyj hasła do aplikacji (Konto Google, Bezpieczeństwo, Hasła do aplikacji). "
@@ -500,7 +559,8 @@ fn pl(en: &str) -> Option<&'static str> {
         "glassmail reads a Maildir folder another app fills, without fetching mail itself. Messages you open are marked read there too." => {
             "glassmail czyta folder Maildir, który zapełnia inny program, i sam nie pobiera poczty. Otwarte wiadomości są tam też oznaczane jako przeczytane."
         }
-        "Bring your mail" => "Przenieś pocztę",
+        "Bring your old mail" => "Przenieś starą pocztę",
+        "There’s no old mail to copy." => "Nie ma starej poczty do skopiowania.",
         "Copy what other apps already downloaded. A message that’s there twice is copied once." => {
             "Skopiuj to, co inne programy już pobrały. Wiadomość, która jest w dwóch miejscach, zostanie skopiowana raz."
         }
@@ -526,7 +586,7 @@ fn pl(en: &str) -> Option<&'static str> {
         "Copying your mail. This takes a moment the first time." => "Kopiuję pocztę. Za pierwszym razem to chwilę trwa.",
         "Saving your settings…" => "Zapisuję ustawienia…",
         "All set" => "Gotowe",
-        "{} copied.{} New mail arrives every 5 minutes, with a notification." => "Skopiowano: {}.{} Nowa poczta przychodzi co 5 minut, z powiadomieniem.",
+        "{} copied.{}" => "Skopiowano: {}.{}",
         " {} skipped because they were already there." => " Pominięto: {}, bo już tam były.",
         "glassmail reads {}." => "glassmail czyta {}.",
         "Setup didn’t finish" => "Konfiguracja się nie udała",

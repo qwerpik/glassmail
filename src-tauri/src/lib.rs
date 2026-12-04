@@ -2,6 +2,7 @@
 mod android;
 mod config;
 mod desktop;
+mod discovery;
 mod fetch;
 mod imap_fetch;
 mod imap_sync;
@@ -135,34 +136,31 @@ async fn test_account(
 }
 
 #[tauri::command]
+async fn discover_account(
+    address: String,
+    name: String,
+    password: String,
+    progress: tauri::ipc::Channel<discovery::Progress>,
+) -> Result<config::Account, discovery::Failure> {
+    discovery::discover(&address, name, password, |state| {
+        let _ = progress.send(state);
+    }).await
+}
+
+#[tauri::command]
+async fn check_account_password(account: config::Account, password: String) -> Result<(), discovery::Failure> {
+    discovery::check_password(account, password).await
+}
+
+#[tauri::command]
 async fn finish_setup(app: AppHandle, request: SetupRequest) -> Result<import::Imported, String> {
     blocking(move || {
-        let mut account = request.account.clone();
-        if let Some(account) = &mut account {
-            let password = password_for(request.password.clone(), request.evolution.as_deref(), &account.address)?;
-            secrets::store(&account.address, &password)?;
-            let id = uuid::Uuid::new_v4();
-            account.id = Some(id);
-            let occupied = config::get()?.accounts.into_iter().map(|a| a.store).collect();
-            account.store = config::reserve_store(&config::data_dir(), id, &occupied, true).map_err(|e| e.to_string())?;
-        }
-        let imported = match &account {
-            Some(a) => import::import(a, &request.import)?,
-            None => Default::default(),
-        };
-        if request.stop_evolution
-            && let Some(source) = &request.evolution
-        {
-            import::disable_evolution(source)?;
-        }
-        config::update(|c| {
-            c.accounts = account.into_iter().collect();
-            c.maildir = request.maildir.as_deref().map(str::trim).filter(|m| !m.is_empty()).map(expand_home);
-            c.look.theme = request.theme;
-        })?;
+        #[cfg(target_os = "android")]
+        let has_account = request.account.is_some();
+        let imported = persist_setup(request, secrets::store)?;
         #[cfg(target_os = "android")]
         {
-            if request.account.is_some() {
+            if has_account {
                 request_notifications(&app);
             }
             android::sync_background_check();
@@ -172,6 +170,32 @@ async fn finish_setup(app: AppHandle, request: SetupRequest) -> Result<import::I
         Ok(imported)
     })
     .await
+}
+
+fn persist_setup(request: SetupRequest, store_password: impl FnOnce(&str, &str) -> Result<(), String>) -> Result<import::Imported, String> {
+    let mut account = request.account;
+    let imported = if let Some(account) = &mut account {
+        let password = password_for(request.password, request.evolution.as_deref(), &account.address)?;
+        store_password(&account.address, &password)?;
+        let id = uuid::Uuid::new_v4();
+        account.id = Some(id);
+        let occupied = config::get()?.accounts.into_iter().map(|a| a.store).collect();
+        account.store = config::reserve_store(&config::data_dir(), id, &occupied, true).map_err(|e| e.to_string())?;
+        import::import(account, &request.import)?
+    } else {
+        Default::default()
+    };
+    if request.stop_evolution
+        && let Some(source) = &request.evolution
+    {
+        import::disable_evolution(source)?;
+    }
+    config::update(|c| {
+        c.accounts = account.into_iter().collect();
+        c.maildir = request.maildir.as_deref().map(str::trim).filter(|m| !m.is_empty()).map(expand_home);
+        c.look.theme = request.theme;
+    })?;
+    Ok(imported)
 }
 
 #[tauri::command]
@@ -226,6 +250,12 @@ async fn save_settings(app: AppHandle, settings: config::Config, passwords: Hash
                 stores.insert(account.store.clone());
             }
             store::ensure(&config::mail_dir(account)).map_err(|e| e.to_string())?;
+            if account.auto_encrypt == Some(true)
+                && earlier.is_none_or(|a| a.auto_encrypt != Some(true))
+                && !openpgp::has_key(account)
+            {
+                openpgp::generate(account)?;
+            }
         }
         #[cfg(target_os = "android")]
         let first_account = before.accounts.is_empty() && !settings.accounts.is_empty();
@@ -524,23 +554,23 @@ async fn openpgp_import_secret(account: String, path: String, passphrase: String
     .await
 }
 
-/// Saves the public key to Downloads; returns where.
+/// Saves a public key to Downloads on desktop or a picked document on Android.
 #[tauri::command]
-async fn openpgp_export(app: AppHandle, account: String) -> Result<String, String> {
+async fn openpgp_export(app: AppHandle, account: String, title: String) -> Result<Option<String>, String> {
     blocking(move || {
         let text = openpgp::export_public(&account_by(&account)?)?;
         let name = safe_name(&format!("{account}.asc"));
-        // Saved the way attachments are: Downloads, or Android's save dialog.
         #[cfg(target_os = "android")]
-        return android::save_attachment(&app, &name, text.as_bytes()).map(|saved| saved.map(|s| s.name).unwrap_or_default());
+        return android::save_document(&app, &name, text.as_bytes(), &title, &title)
+            .map(|saved| saved.map(|file| file.name));
         #[cfg(not(target_os = "android"))]
         {
-            let _ = app;
+            let _ = (app, title);
             let dir = dirs::download_dir().or_else(dirs::home_dir).ok_or("No Downloads folder")?;
             fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
             let path = free_path(&dir, &name);
             fs::write(&path, text).map_err(|e| e.to_string())?;
-            Ok(path.to_string_lossy().into_owned())
+            Ok(Some(path.to_string_lossy().into_owned()))
         }
     })
     .await
@@ -548,7 +578,18 @@ async fn openpgp_export(app: AppHandle, account: String) -> Result<String, Strin
 
 #[tauri::command]
 async fn openpgp_remove(account: String) -> Result<(), String> {
-    blocking(move || openpgp::remove_own(&account_by(&account)?)).await
+    blocking(move || {
+        let account = account_by(&account)?;
+        openpgp::remove_own(&account)?;
+        if account.auto_encrypt == Some(true) {
+            config::update(|settings| {
+                if let Some(a) = settings.accounts.iter_mut().find(|a| a.id == account.id) {
+                    a.auto_encrypt = Some(false);
+                }
+            })?;
+        }
+        Ok(())
+    }).await
 }
 
 #[tauri::command]
@@ -566,16 +607,24 @@ async fn openpgp_import_public(path: String) -> Result<Vec<String>, String> {
     blocking(move || openpgp::import_public(&read_picked(&path)?)).await
 }
 
-/// Whether a message from `account` to these addresses can go encrypted:
-/// the addresses that have no key (empty: it can, if the account has a key).
+#[derive(Serialize)]
+struct EncryptionAvailability {
+    missing: Vec<String>,
+    automatic: bool,
+}
+
+/// An account with a key can encrypt to people whose keys it has.
 #[tauri::command]
-async fn openpgp_missing(account: String, recipients: Vec<String>) -> Result<Option<Vec<String>>, String> {
+async fn openpgp_missing(account: String, recipients: Vec<String>) -> Result<Option<EncryptionAvailability>, String> {
     blocking(move || {
         let account = account_by(&account)?;
         if !openpgp::has_key(&account) {
             return Ok(None);
         }
-        Ok(Some(openpgp::missing(&recipients)))
+        Ok(Some(EncryptionAvailability {
+            missing: openpgp::missing(&recipients),
+            automatic: account.auto_encrypt.unwrap_or(true),
+        }))
     })
     .await
 }
@@ -738,6 +787,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             setup_state,
             test_account,
+            discover_account,
+            check_account_password,
             finish_setup,
             get_settings,
             set_webview_language,

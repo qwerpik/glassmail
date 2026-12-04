@@ -38,8 +38,8 @@ struct Seen {
 
 type Session = imap::Session<tls::Stream>;
 
-pub fn test(account: &Account, password: &str) -> Result<String, String> {
-    let mut session = connect(account, password)?;
+pub fn test_with_timeout(account: &Account, password: &str, timeout: Duration) -> Result<String, String> {
+    let mut session = connect_with_timeout(account, password, timeout)?;
     let inbox = session.examine("INBOX").map_err(fail)?;
     session.logout().ok();
     Ok(match inbox.exists {
@@ -126,15 +126,18 @@ fn copy(account: &Account, password: &str) -> Result<Report, String> {
 }
 
 fn connect(account: &Account, password: &str) -> Result<Session, String> {
+    connect_with_timeout(account, password, TIMEOUT)
+}
+
+fn connect_with_timeout(account: &Account, password: &str, timeout: Duration) -> Result<Session, String> {
     let host = account.host.as_str();
-    let addr = (host, account.port)
+    let mut addresses = (host, account.port)
         .to_socket_addrs()
-        .map_err(|e| format!("Can't find {host}: {e}"))?
-        .next()
-        .ok_or_else(|| format!("Can't find {host}"))?;
-    let tcp = TcpStream::connect_timeout(&addr, TIMEOUT).map_err(|e| format!("Can't reach {host}:{}: {e}", account.port))?;
-    tcp.set_read_timeout(Some(TIMEOUT)).ok();
-    tcp.set_write_timeout(Some(TIMEOUT)).ok();
+        .map_err(|e| format!("Can't find {host}: {e}"))?;
+    let tcp = addresses.find_map(|addr| TcpStream::connect_timeout(&addr, timeout).ok())
+        .ok_or_else(|| format!("Can't reach {host}:{}", account.port))?;
+    tcp.set_read_timeout(Some(timeout)).ok();
+    tcp.set_write_timeout(Some(timeout)).ok();
     let client = match account.security {
         Security::Tls => {
             let mut client = imap::Client::new(tls::connect(host, tcp)?);
@@ -152,7 +155,10 @@ fn connect(account: &Account, password: &str) -> Result<Session, String> {
     };
     client
         .login(&account.username, password)
-        .map_err(|(e, _)| format!("The server didn't accept the password ({e})"))
+        .map_err(|(e, _)| match e {
+            imap::Error::No(_) => "The server didn't accept the password".to_string(),
+            _ => fail(e),
+        })
 }
 
 /// The plain part of a STARTTLS connection: the greeting, the command and

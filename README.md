@@ -13,11 +13,21 @@ A mail client in Material 3 Expressive. Written in Rust: [Tauri 2](https://tauri
 
 The mail in these pictures is made up (`design/demo-mail.py`).
 
+## Set up your mail
+
+Enter your email address and password, and add your name if you want it to appear on messages you send. Continue checks that glassmail can receive and send mail before it saves the account. To add another account, open Settings and choose **Add another account**. On the first run, glassmail can also use an account from Evolution and copy old mail from Evolution or Thunderbird.
+
+glassmail tries its built-in provider list, Mozilla's Thunderbird ISPDB, your provider's two autoconfig addresses, a DNS MX lookup, and then the usual mail server names. The setup websites and DNS receive only the domain after `@`. Your email address and password are used to sign in over an encrypted connection to the candidate mail servers. When the provider publishes only POP, automatic setup keeps the server's copy of your mail. See [PRIVACY.md](PRIVACY.md).
+
+Use **Advanced setup** if you have your own server settings. Gmail, Yahoo and iCloud can require an app password, and glassmail links to the provider's instructions when the password you entered is refused. Outlook.com or Microsoft 365 accounts that require Microsoft sign-in cannot connect with a password alone. Proton Mail needs Proton Mail Bridge and Advanced setup.
+
+**Settings** starts with accounts, appearance and language, a signature, and an encryption switch for each account. Turn on **Show advanced settings** at the bottom to edit server details, mail checks, reading and picture preferences, encryption keys, and keyboard shortcuts.
+
 ## Material 3 Expressive, in your theme's colours
 
 glassmail goes all in on [Material 3 Expressive](https://m3.material.io): heavy, wide, round headlines (Google Sans Flex), every folder and sender in a colour and shape of its own, the open message wearing its sender's colour like a cover, filter chips for unread, flagged and attachments, a vivid floating toolbar with Reply beside it, a navigation rail that folds to icons in narrower windows, shapes that morph and turn, a wavy progress line while mail is checked, and spring motion (reduced when the system asks).
 
-Its colours are Material dynamic colour in the Expressive variant, which turns the secondary and tertiary hues away from the seed, plus eight pastel hues harmonised with it. On [Omarchy](https://omarchy.org) the current theme's accent is the seed, so the whole scheme follows when you switch themes, light or dark as the theme is. Elsewhere it uses its own sea-green seed and the system's light or dark. Setup and Settings also offer always light or always dark, in the same colours. The scheme comes from [`material-colors`](https://crates.io/crates/material-colors) (a port of Google's material-color-utilities), so contrast is the Material spec's.
+Its colours are Material dynamic colour in the Expressive variant, which turns the secondary and tertiary hues away from the seed, plus eight pastel hues harmonised with it. On [Omarchy](https://omarchy.org) the current theme's accent is the seed, so the whole scheme follows when you switch themes, light or dark as the theme is. Elsewhere it uses its own sea-green seed and the system's light or dark. Settings also offers always light or always dark, in the same colours. The scheme comes from [`material-colors`](https://crates.io/crates/material-colors) (a port of Google's material-color-utilities), so contrast is the Material spec's.
 
 ## Where things live on Linux
 
@@ -34,7 +44,7 @@ Windows uses `%APPDATA%\glassmail` for settings and mail. Passwords are stored i
 
 Android keeps settings and mail in the app's private data directory. Passwords are encrypted with an AES-GCM key held by Android Keystore. The ciphertext stays in private, non-backed-up storage. Attachment saves use the system document picker, where you can choose Downloads. Picked attachments are copied into private storage so saved drafts can still access them later. While the app is closed, Android WorkManager checks your accounts in the background when a network connection is available and posts a notification for new mail (you can turn this off in Settings, Reading). Android limits periodic background work to at least every 15 minutes and may delay checks in battery saver. Importing from other mail apps is outside this port.
 
-Over POP3, mail stays on the server for `keep_days` (default 14) after glassmail fetches it, then it's deleted there; `0` keeps it. IMAP keeps folder moves, read status, stars and replied flags in sync. Moving a message, emptying Trash or Junk, and sending a downloaded draft also update the server. Local changes take effect immediately and wait in a queue when offline. Mail expunged on the server stays in local Trash until you empty it. On Gmail, archiving removes the Inbox label and leaves the message in All Mail. Turn off the switch in Settings → Accounts or set `sync_to_server = false` to copy Inbox, Sent, Drafts and Junk without changing the server. Pending changes resume if you turn sync back on. glassmail checks every `check_minutes` (default 5) and checks the IMAP account sooner after a local change.
+Over POP3, mail stays on the server for `keep_days` (default 14) after glassmail fetches it, then it's deleted there; `0` keeps it. IMAP keeps folder moves, read status, stars and replied flags in sync. Moving a message, emptying Trash or Junk, and sending a downloaded draft also update the server. Local changes take effect immediately and wait in a queue when offline. Mail expunged on the server stays in local Trash until you empty it. On Gmail, archiving removes the Inbox label and leaves the message in All Mail. Turn off the switch in Advanced Settings → Accounts or set `sync_to_server = false` to copy Inbox, Sent, Drafts and Junk without changing the server. Pending changes resume if you turn sync back on. glassmail checks every `check_minutes` (default 5) and checks the IMAP account sooner after a local change.
 
 | Key | Does | Key | Does |
 |---|---|---|---|
@@ -58,7 +68,7 @@ Search takes words (the start of a word is enough, accents don't matter) and the
 
 glassmail speaks English and Polish: Settings (`,`), Look, Language follows the system or picks one.
 
-**Encryption (OpenPGP).** Settings, Encryption makes a key for an account or imports one (from GnuPG, Thunderbird and the like). Mail you send then carries your key in an `Autocrypt:` header, and glassmail learns other people's keys the same way, or from a file. When everyone a message goes to has a key, it goes out encrypted and signed (PGP/MIME); the Encrypt button in the message turns that on or off. Mail encrypted to you opens as usual, with "Encrypted" and the signature's verdict next to the sender. Keys live in `openpgp/` in the data folder; the passphrase of your own key is in the system's password store.
+**Encryption (OpenPGP).** Turn on **Encrypt mail when I can** in Settings, Encryption to make a key and automatically encrypt and sign mail when glassmail knows a key for everyone it goes to. Turning the switch off keeps your key so you can still open encrypted mail. Advanced Settings lets you import, export and remove keys. Mail you send carries your public key in an `Autocrypt:` header, and glassmail learns other people's keys the same way, or from a file. The Encrypt button lets you choose for each message. Mail encrypted to you opens as usual, with "Encrypted" and the signature's verdict next to the sender. Keys live in `openpgp/` in the data folder; the passphrase of your own key is in the system's password store.
 
 HTML mail is shown in a sandboxed frame without scripts. Pictures sent inside a message show; pictures from the internet stay blocked until you allow them for the message or the sender.
 
@@ -90,6 +100,36 @@ export GLASSMAIL_CONFIG_DIR="$scratch/config" GLASSMAIL_DATA_DIR="$scratch/data"
 export XDG_CONFIG_HOME="$scratch/xdg-config" XDG_DATA_HOME="$scratch/xdg-data"
 export XDG_STATE_HOME="$scratch/xdg-state" XDG_CACHE_HOME="$scratch/xdg-cache"
 GLASSMAIL_TEST_IMAP_PORT=3143 cargo test -p glassmail imap_round_trip -- --ignored --nocapture
+```
+
+### Automatic setup round-trip test
+
+On Linux, use a fresh scratch directory and run GreenMail with a test certificate for `127.0.0.1`. The test trusts the temporary CA through `SSL_CERT_FILE`, tries a wrong password, then checks both encrypted mail connections and saves the account. It uses an in-memory password store for the test account.
+
+```sh
+scratch=$(mktemp -d)
+export GLASSMAIL_CONFIG_DIR="$scratch/config" GLASSMAIL_DATA_DIR="$scratch/data"
+export XDG_CONFIG_HOME="$scratch/xdg-config" XDG_DATA_HOME="$scratch/xdg-data"
+export XDG_STATE_HOME="$scratch/xdg-state" XDG_CACHE_HOME="$scratch/xdg-cache"
+
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=glassmail test CA' \
+  -keyout "$scratch/ca.key" -out "$scratch/ca.pem"
+openssl req -new -newkey rsa:2048 -nodes -subj '/CN=localhost' \
+  -keyout "$scratch/server.key" -out "$scratch/server.csr"
+printf 'subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' > "$scratch/localhost.ext"
+openssl x509 -req -in "$scratch/server.csr" -CA "$scratch/ca.pem" -CAkey "$scratch/ca.key" \
+  -CAcreateserial -days 1 -extfile "$scratch/localhost.ext" -out "$scratch/server.pem"
+openssl pkcs12 -export -in "$scratch/server.pem" -inkey "$scratch/server.key" -certfile "$scratch/ca.pem" \
+  -name greenmail -passout pass:changeit -out "$scratch/greenmail.p12"
+
+java -Dgreenmail.hostname=127.0.0.1 -Dgreenmail.imaps.port=23114 -Dgreenmail.smtps.port=23115 \
+  -Dgreenmail.users='glassmail:glassmail-fixture@example.test' -Dgreenmail.users.login=email \
+  -Dgreenmail.tls.keystore.file="$scratch/greenmail.p12" -jar /path/to/greenmail-standalone-2.1.3.jar &
+greenmail_pid=$!
+# Once GreenMail reports it has started:
+SSL_CERT_FILE="$scratch/ca.pem" GLASSMAIL_TEST_IMAPS_PORT=23114 GLASSMAIL_TEST_SMTPS_PORT=23115 \
+  cargo test -p glassmail easy_setup_round_trip -- --ignored --nocapture
+kill "$greenmail_pid"
 ```
 
 ### Linux and Windows packages
