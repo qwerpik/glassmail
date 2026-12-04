@@ -4,6 +4,7 @@ mod config;
 mod desktop;
 mod fetch;
 mod imap_fetch;
+mod imap_sync;
 mod import;
 mod index;
 mod maildir;
@@ -41,7 +42,13 @@ const WINDOWS_PROGRAMS: &[&str] = &[
 ];
 
 /// Wakes the mail checker before its next scheduled check.
-static WAKE: OnceLock<Mutex<mpsc::Sender<()>>> = OnceLock::new();
+static WAKE: OnceLock<Mutex<mpsc::Sender<CheckRequest>>> = OnceLock::new();
+
+enum CheckRequest {
+    All,
+    Account(uuid::Uuid),
+}
+
 /// The last check's outcome, for a window that opens after it was sent.
 static STATUS: Mutex<Option<MailStatus>> = Mutex::new(None);
 
@@ -516,21 +523,25 @@ fn watch_all(app: AppHandle) {
 }
 
 fn wake() {
+    request_check(CheckRequest::All);
+}
+
+fn request_check(request: CheckRequest) {
     if let Some(Ok(tx)) = WAKE.get().map(|m| m.lock()) {
-        let _ = tx.send(());
+        let _ = tx.send(request);
     }
 }
 
-/// Checks every account when it's due (its `check_minutes`), and all of them
-/// at once when woken.
-fn checker(app: AppHandle, wake: mpsc::Receiver<()>) {
+/// Checks each account on its own schedule and handles immediate requests.
+fn checker(app: AppHandle, wake: mpsc::Receiver<CheckRequest>) {
     let mut last: HashMap<Option<uuid::Uuid>, Instant> = HashMap::new();
     let mut forced = true;
+    let mut requested = std::collections::HashSet::new();
     loop {
         let accounts = config::get().map(|c| c.accounts).unwrap_or_default();
         let due: Vec<&config::Account> = accounts
             .iter()
-            .filter(|a| forced || last.get(&a.id).is_none_or(|t| t.elapsed() >= Duration::from_secs(u64::from(a.check_minutes.max(1)) * 60)))
+            .filter(|a| forced || a.id.is_some_and(|id| requested.contains(&id)) || last.get(&a.id).is_none_or(|t| t.elapsed() >= Duration::from_secs(u64::from(a.check_minutes.max(1)) * 60)))
             .collect();
         // GLASSMAIL_MAILDIR reads a Maildir as it is; GLASSMAIL_OFFLINE never fetches (demos, tests).
         let offline = std::env::var_os("GLASSMAIL_MAILDIR").is_some() || std::env::var_os("GLASSMAIL_OFFLINE").is_some();
@@ -552,8 +563,17 @@ fn checker(app: AppHandle, wake: mpsc::Receiver<()>) {
                 None => MailStatus::Done { at, new: new.len() },
             });
         }
-        // A minute is the finest `check_minutes`; waking checks everything now.
-        forced = wake.recv_timeout(Duration::from_secs(60)).is_ok();
+        // A minute is the smallest scheduled interval. Coalesce immediate requests.
+        forced = false;
+        requested.clear();
+        if let Ok(first) = wake.recv_timeout(Duration::from_secs(60)) {
+            for request in std::iter::once(first).chain(wake.try_iter()) {
+                match request {
+                    CheckRequest::All => forced = true,
+                    CheckRequest::Account(id) => { requested.insert(id); }
+                }
+            }
+        }
     }
 }
 
