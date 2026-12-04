@@ -1,5 +1,6 @@
 mod api;
 mod app;
+mod bars;
 mod compose;
 mod i18n;
 mod icons;
