@@ -856,3 +856,6 @@ impl LocalMail {
 fn sync_error(e: io::Error) -> String {
     format!("IMAP sync: {e}")
 }
+
+#[cfg(test)]
+mod tests;

@@ -25,7 +25,8 @@ Its colours are Material dynamic colour in the Expressive variant, which turns t
 |---|---|
 | Settings | `~/.config/glassmail/config.toml` |
 | Mail (Maildir++, Inbox is the root) | `~/.local/share/glassmail/mail` for the first account, `mail-<address>` for others |
-| Which server messages were fetched | `~/.local/share/glassmail/pop3-<address>.json`, `imap-<address>.json` |
+| Which server messages were fetched | `~/.local/share/glassmail/fetch-state/` |
+| IMAP UID mappings and pending changes | `~/.local/share/glassmail/imap-sync/<account-id>/` |
 | Search index, header cache | `~/.local/share/glassmail/index/`, `cache/messages.json` (both rebuilt when deleted) |
 | Password | the system keyring (Secret Service), `application=glassmail` |
 
@@ -33,7 +34,7 @@ Windows uses `%APPDATA%\glassmail` for settings and mail. Passwords are stored i
 
 Android keeps settings and mail in the app's private data directory. Passwords are encrypted with an AES-GCM key held by Android Keystore. The ciphertext stays in private, non-backed-up storage. Attachment saves use the system document picker, where you can choose Downloads. Picked attachments are copied into private storage so saved drafts can still access them later. Mail checks run while the app process is active. Android background sync and importing from other mail apps are outside this port.
 
-Over POP3, mail stays on the server for `keep_days` (default 14) after glassmail fetches it, then it's deleted there; `0` keeps it. IMAP copies Inbox, Sent, Drafts and Junk and never changes anything on the server. glassmail checks every `check_minutes` (default 5) and watches the Maildir, so changes show at once.
+Over POP3, mail stays on the server for `keep_days` (default 14) after glassmail fetches it, then it's deleted there; `0` keeps it. IMAP keeps folder moves, read status, stars and replied flags in sync. Moving a message, emptying Trash or Junk, and sending a downloaded draft also update the server. Local changes take effect immediately and wait in a queue when offline. Mail expunged on the server stays in local Trash until you empty it. On Gmail, archiving removes the Inbox label and leaves the message in All Mail. Turn off the switch in Settings → Accounts or set `sync_to_server = false` to copy Inbox, Sent, Drafts and Junk without changing the server. Pending changes resume if you turn sync back on. glassmail checks every `check_minutes` (default 5) and checks the IMAP account sooner after a local change.
 
 | Key | Does | Key | Does |
 |---|---|---|---|
@@ -69,6 +70,24 @@ Needs Rust with the `wasm32-unknown-unknown` target, [Trunk](https://trunkrs.dev
 rustup target add wasm32-unknown-unknown
 cargo install trunk --locked
 npx @tauri-apps/cli dev      # or: cargo tauri dev
+```
+
+### IMAP round-trip test
+
+Start a fresh GreenMail 2.1.3 standalone instance for each run. Its IMAP listener is on loopback port 3143. Use a separate terminal for the test.
+
+```sh
+java -Dgreenmail.setup.test.imap -Dgreenmail.hostname=127.0.0.1 \
+  -Dgreenmail.users='glassmail:glassmail@localhost' \
+  -jar /path/to/greenmail-standalone-2.1.3.jar
+```
+
+```sh
+scratch=$(mktemp -d)
+export GLASSMAIL_CONFIG_DIR="$scratch/config" GLASSMAIL_DATA_DIR="$scratch/data"
+export XDG_CONFIG_HOME="$scratch/xdg-config" XDG_DATA_HOME="$scratch/xdg-data"
+export XDG_STATE_HOME="$scratch/xdg-state" XDG_CACHE_HOME="$scratch/xdg-cache"
+GLASSMAIL_TEST_IMAP_PORT=3143 cargo test -p glassmail imap_round_trip -- --ignored --nocapture
 ```
 
 ### Linux and Windows packages
@@ -137,6 +156,7 @@ The [release workflow](.github/workflows/release.yml) builds these five Android,
 | `src-tauri/src/send.rs` | Drafts, replies, forwards, sending over SMTP |
 | `src-tauri/src/index.rs` | Full-text search (tantivy) |
 | `src-tauri/src/fetch.rs`, `pop3.rs`, `imap_fetch.rs`, `store.rs` | Checking mail over POP3 or IMAP and storing it |
+| `src-tauri/src/imap_sync.rs`, `imap_sync/` | IMAP UID mappings, server reconciliation and the offline queue |
 | `src-tauri/src/watch.rs` | Watching the Maildir for changes |
 | `src-tauri/src/import.rs` | Finding and copying Evolution and Thunderbird mail |
 | `src-tauri/src/config.rs`, `secrets.rs`, `desktop.rs` | Settings, keyring, the desktop's look |
