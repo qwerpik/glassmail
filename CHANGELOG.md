@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-**Origami is now called Origami.** The old name came from the liquid-glass look the app no longer has. On first start Origami moves the old settings and mail folders (`~/.config/origami`, `~/.local/share/origami`) to `origami`, finds the saved password under either name, and still reads drafts saved before. `origami-update` now runs `origami-update`.
+**glassmail is now called Origami.** The old name came from the liquid-glass look the app no longer has. On first start Origami moves the old settings and mail folders (`~/.config/glassmail`, `~/.local/share/glassmail`) to `origami`, finds the saved password under either name, and still reads drafts saved before. `glassmail-update` now runs `origami-update`.
 
 ### New
 
