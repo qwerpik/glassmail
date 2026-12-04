@@ -1,19 +1,60 @@
-# Origami
+<div align="center">
 
-A mail client in Material 3 Expressive, once called glassmail. Written in Rust: [Tauri 2](https://tauri.app) for the desktop shell, [Leptos](https://leptos.dev) for the interface.
+<picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/dark/banner.png"><img src="assets/readme/light/banner.png" alt="Origami" width="100%"></picture>
 
-**Status: v0.7.0.** Origami fetches your mail itself, over POP3 or IMAP (Gmail works with an app password), into its own Maildir, with the password in the system keyring, for as many accounts as you like. It writes and sends too: new messages, replies and forwards with quoting, drafts kept while you type, attachments from the picker or dropped on the window, a signature, and a copy of everything sent in Sent. Replies are grouped into conversations, and search goes through the whole text with filters like `from:` and `has:attachment`. The first run takes over an account Evolution already has or sets up a new one, copies your old mail from Evolution and Thunderbird without duplicates, and ends with a short tour. Every shortcut can be changed in Settings (`,`). What's next: see [ROADMAP.md](ROADMAP.md).
+<p>
+<a href="https://github.com/qwerpik/origami/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/dark/btn-download.png"><img src="assets/readme/light/btn-download.png" alt="Download Origami" height="48"></picture></a>
+<a href="CHANGELOG.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/dark/btn-changelog.png"><img src="assets/readme/light/btn-changelog.png" alt="What's new" height="48"></picture></a>
+<a href="PRIVACY.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/dark/btn-privacy.png"><img src="assets/readme/light/btn-privacy.png" alt="Privacy" height="48"></picture></a>
+<a href="#download"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/dark/btn-play.png"><img src="assets/readme/light/btn-play.png" alt="Google Play soon" height="48"></picture></a>
+</p>
 
-![Origami in the dark look, a conversation open](design/screenshots/en-dark-conversation.png)
+<p>
+<picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/dark/badge-noads.png"><img src="assets/readme/light/badge-noads.png" alt="No ads, no tracking" height="26"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/dark/badge-encrypted.png"><img src="assets/readme/light/badge-encrypted.png" alt="Encrypted mail" height="26"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/dark/badge-m3e.png"><img src="assets/readme/light/badge-m3e.png" alt="Material 3 Expressive" height="26"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/dark/badge-platforms.png"><img src="assets/readme/light/badge-platforms.png" alt="Linux, Windows and Android" height="26"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/dark/badge-agpl.png"><img src="assets/readme/light/badge-agpl.png" alt="AGPL-3.0" height="26"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/dark/badge-lang.png"><img src="assets/readme/light/badge-lang.png" alt="English and Polish" height="26"></picture>
+</p>
 
-| | |
-|---|---|
-| ![All inboxes: two accounts together](design/screenshots/en-dark-unified.png) | ![An HTML newsletter in the light look](design/screenshots/en-light-newsletter.png) |
-| ![The same conversation in Polish](design/screenshots/pl-light-conversation.png) | |
+</div>
 
-The mail in these pictures is made up (`design/demo-mail.py`).
+Origami is a mail app for your own mail accounts, on Linux, Windows and Android. You type your email address and password, and it finds the rest: the servers, the settings, the right way to connect. Your mail comes to your device, and there's no Origami account, no ads and no tracking.
 
-## Set up your mail
+It's colourful on purpose. Every sender and folder gets a shape and a colour of its own, the open message wears its sender's colour, and on Omarchy the whole app follows your desktop theme. It reads and writes encrypted mail (OpenPGP), keeps IMAP mail in step both ways, puts all your addresses one click apart, and speaks English and Polish.
+
+<h3 id="screenshots"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/dark/h-screenshots.png"><img src="assets/readme/light/h-screenshots.png" alt="Screenshots" width="100%"></picture></h3>
+
+<div align="center">
+<img src="design/screenshots/en-dark-conversation.png" width="100%" alt="Origami on the desktop, dark, a conversation open">
+<img src="design/screenshots/en-dark-unified.png" width="49%" alt="All inboxes: two accounts together">
+<img src="design/screenshots/en-light-newsletter.png" width="49%" alt="An HTML newsletter in the light look">
+<br><br>
+<img src="design/screenshots/phone/1-inbox.png" width="19%" alt="Inbox on a phone">
+<img src="design/screenshots/phone/2-conversation.png" width="19%" alt="A conversation on a phone">
+<img src="design/screenshots/phone/3-folders.png" width="19%" alt="Folders and accounts on a phone">
+<img src="design/screenshots/phone/4-compose.png" width="19%" alt="Writing, with address suggestions">
+<img src="design/screenshots/phone/6-dark-conversation.png" width="19%" alt="A conversation, dark">
+<br>
+<sub>The mail in these pictures is made up (<code>design/demo-mail.py</code>).</sub>
+</div>
+
+<h3 id="features"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/dark/h-features.png"><img src="assets/readme/light/h-features.png" alt="Features" width="100%"></picture></h3>
+
+<div align="center">
+<picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/dark/card-setup.png"><img src="assets/readme/light/card-setup.png" alt="Set up in seconds" width="48%"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/dark/card-accounts.png"><img src="assets/readme/light/card-accounts.png" alt="All your accounts" width="48%"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/dark/card-encryption.png"><img src="assets/readme/light/card-encryption.png" alt="Encrypted mail" width="48%"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/dark/card-sync.png"><img src="assets/readme/light/card-sync.png" alt="In step everywhere" width="48%"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/dark/card-search.png"><img src="assets/readme/light/card-search.png" alt="Finds anything" width="48%"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/dark/card-yours.png"><img src="assets/readme/light/card-yours.png" alt="Yours, not ours" width="48%"></picture>
+</div>
+
+<details>
+<summary><b>Everything it does, keys and where things live</b></summary>
+
+### Set up your mail
 
 Enter your email address and password, and add your name if you want it to appear on messages you send. Continue checks that Origami can receive and send mail before it saves the account. To add another account, open Settings and choose **Add another account**. On the first run, Origami can also use an account from Evolution and copy old mail from Evolution or Thunderbird.
 
@@ -23,13 +64,13 @@ Use **Advanced setup** if you have your own server settings. Gmail, Yahoo and iC
 
 **Settings** starts with accounts, appearance and language, a signature, and an encryption switch for each account. Turn on **Show advanced settings** at the bottom to edit server details, mail checks, reading and picture preferences, encryption keys, and keyboard shortcuts.
 
-## Material 3 Expressive, in your theme's colours
+### Material 3 Expressive, in your theme's colours
 
 Origami goes all in on [Material 3 Expressive](https://m3.material.io): heavy, wide, round headlines (Google Sans Flex), every folder and sender in a colour and shape of its own, the open message wearing its sender's colour like a cover, filter chips for unread, flagged and attachments, a vivid floating toolbar with Reply beside it, a navigation rail that folds to icons in narrower windows, shapes that morph and turn, a wavy progress line while mail is checked, and spring motion (reduced when the system asks).
 
 Its colours are Material dynamic colour in the Expressive variant, which turns the secondary and tertiary hues away from the seed, plus eight pastel hues harmonised with it. On [Omarchy](https://omarchy.org) the current theme's accent is the seed, so the whole scheme follows when you switch themes, light or dark as the theme is. Elsewhere it uses its own sea-green seed and the system's light or dark. Settings also offers always light or always dark, in the same colours. The scheme comes from [`material-colors`](https://crates.io/crates/material-colors) (a port of Google's material-color-utilities), so contrast is the Material spec's.
 
-## Where things live on Linux
+### Where things live on Linux
 
 | What | Where |
 |---|---|
@@ -74,148 +115,50 @@ HTML mail is shown in a sandboxed frame without scripts. Pictures sent inside a 
 
 For development, `ORIGAMI_MAILDIR=/path` reads a Maildir as it is (no setup, no fetching), `ORIGAMI_CONFIG_DIR` / `ORIGAMI_DATA_DIR` move the settings and the store, and `ORIGAMI_OFFLINE=1` never checks for mail. `design/demo-mail.py OUT [en|pl]` writes a made-up mailbox with two accounts for screenshots.
 
-## Develop
+</details>
 
-Needs Rust with the `wasm32-unknown-unknown` target, [Trunk](https://trunkrs.dev) and the Tauri CLI.
+<h3 id="download"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/dark/h-download.png"><img src="assets/readme/light/h-download.png" alt="Download" width="100%"></picture></h3>
+
+| | Get it | Notes |
+|---|---|---|
+| **Linux** | [AppImage](https://github.com/qwerpik/origami/releases/latest) for any distribution, [.deb](https://github.com/qwerpik/origami/releases/latest) for Debian and Ubuntu | AUR (`origami-mail-bin`) and Flathub are on their way |
+| **Windows** | [Installer](https://github.com/qwerpik/origami/releases/latest) | Not signed yet: Windows asks "Windows protected your PC". Choose More info, then Run anyway. |
+| **Android** | Google Play is on its way | Android 7 and later |
+
+<h3 id="build"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/dark/h-build.png"><img src="assets/readme/light/h-build.png" alt="Build from source" width="100%"></picture></h3>
+
+Origami is written in Rust: [Tauri 2](https://tauri.app) for the app shell, [Leptos](https://leptos.dev) for the interface, compiled to WebAssembly.
 
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo install trunk --locked
-npx @tauri-apps/cli dev      # or: cargo tauri dev
+git clone https://github.com/qwerpik/origami.git && cd origami
+npx @tauri-apps/cli dev          # run it
+npx @tauri-apps/cli build        # packages for this system
 ```
 
-### IMAP round-trip test
+Tests, Android and Windows builds, packaging and the code's layout are in [docs/DEVELOPING.md](docs/DEVELOPING.md). What's planned is in [ROADMAP.md](ROADMAP.md).
 
-Start a fresh GreenMail 2.1.3 standalone instance for each run. Its IMAP listener is on loopback port 3143. Use a separate terminal for the test.
+<h3 id="faq"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/dark/h-faq.png"><img src="assets/readme/light/h-faq.png" alt="Questions" width="100%"></picture></h3>
 
-```sh
-java -Dgreenmail.setup.test.imap -Dgreenmail.hostname=127.0.0.1 \
-  -Dgreenmail.users='Origami:origami@localhost' \
-  -jar /path/to/greenmail-standalone-2.1.3.jar
-```
+<details>
+<summary><b>Questions and answers</b></summary>
+<br>
 
-```sh
-scratch=$(mktemp -d)
-export ORIGAMI_CONFIG_DIR="$scratch/config" ORIGAMI_DATA_DIR="$scratch/data"
-export XDG_CONFIG_HOME="$scratch/xdg-config" XDG_DATA_HOME="$scratch/xdg-data"
-export XDG_STATE_HOME="$scratch/xdg-state" XDG_CACHE_HOME="$scratch/xdg-cache"
-ORIGAMI_TEST_IMAP_PORT=3143 cargo test -p origami imap_round_trip -- --ignored --nocapture
-```
+* **Is it free?** Yes. No price, no ads, no subscription, no account.
+* **Does Origami see my mail?** No. It runs on your device and talks only to your own mail servers (and to a website when you open a link or allow its pictures). See [PRIVACY.md](PRIVACY.md).
+* **Gmail?** Yes, with an app password. Setup tells you when you need one and links to where you make it.
+* **Outlook.com?** Accounts that need the Microsoft sign-in page can't connect with a password yet.
+* **Proton Mail?** Through Proton Mail Bridge, with Advanced setup.
+* **Can I move from Thunderbird or Evolution?** Yes. Setup on Linux copies your old mail over without duplicates.
+* **Is it on my phone and my computer at the same time?** Yes. With IMAP both stay in step.
+* **I used it when it was called glassmail.** Your settings, mail and saved password carry over by themselves on first start.
 
-### Automatic setup round-trip test
-
-On Linux, use a fresh scratch directory and run GreenMail with a test certificate for `127.0.0.1`. The test trusts the temporary CA through `SSL_CERT_FILE`, tries a wrong password, then checks both encrypted mail connections and saves the account. It uses an in-memory password store for the test account.
-
-```sh
-scratch=$(mktemp -d)
-export ORIGAMI_CONFIG_DIR="$scratch/config" ORIGAMI_DATA_DIR="$scratch/data"
-export XDG_CONFIG_HOME="$scratch/xdg-config" XDG_DATA_HOME="$scratch/xdg-data"
-export XDG_STATE_HOME="$scratch/xdg-state" XDG_CACHE_HOME="$scratch/xdg-cache"
-
-openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Origami test CA' \
-  -keyout "$scratch/ca.key" -out "$scratch/ca.pem"
-openssl req -new -newkey rsa:2048 -nodes -subj '/CN=localhost' \
-  -keyout "$scratch/server.key" -out "$scratch/server.csr"
-printf 'subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' > "$scratch/localhost.ext"
-openssl x509 -req -in "$scratch/server.csr" -CA "$scratch/ca.pem" -CAkey "$scratch/ca.key" \
-  -CAcreateserial -days 1 -extfile "$scratch/localhost.ext" -out "$scratch/server.pem"
-openssl pkcs12 -export -in "$scratch/server.pem" -inkey "$scratch/server.key" -certfile "$scratch/ca.pem" \
-  -name greenmail -passout pass:changeit -out "$scratch/greenmail.p12"
-
-java -Dgreenmail.hostname=127.0.0.1 -Dgreenmail.imaps.port=23114 -Dgreenmail.smtps.port=23115 \
-  -Dgreenmail.users='Origami:origami-fixture@example.test' -Dgreenmail.users.login=email \
-  -Dgreenmail.tls.keystore.file="$scratch/greenmail.p12" -jar /path/to/greenmail-standalone-2.1.3.jar &
-greenmail_pid=$!
-# Once GreenMail reports it has started:
-SSL_CERT_FILE="$scratch/ca.pem" ORIGAMI_TEST_IMAPS_PORT=23114 ORIGAMI_TEST_SMTPS_PORT=23115 \
-  cargo test -p origami easy_setup_round_trip -- --ignored --nocapture
-kill "$greenmail_pid"
-```
-
-### Linux and Windows packages
-
-```sh
-# Linux, with the Tauri system dependencies listed in .github/workflows/ci.yml
-npx -y @tauri-apps/cli@2.12.4 build --bundles appimage,deb
-
-# On Windows
-npx -y @tauri-apps/cli@2.12.4 build --bundles nsis
-
-# From Linux, with cargo-xwin, LLVM and makensis installed
-rustup target add x86_64-pc-windows-msvc
-npx -y @tauri-apps/cli@2.12.4 build --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis
-```
-
-Packages are under `target/release/bundle/` for native builds and `target/x86_64-pc-windows-msvc/release/bundle/` when cross-compiling. Use `--no-bundle` in place of `--bundles …` for the plain binary. Windows uses Microsoft Edge WebView2 Runtime.
-
-The v0.7.0 app ID moves WebView storage to a new directory on Linux and Windows. Desktop accounts and mail still use the Origami directories listed above. Android treats the new package as a separate app with its own mailbox, settings, and keys.
-
-The [source PKGBUILD](packaging/arch/PKGBUILD) builds from git. The [origami-bin recipe](packaging/arch/origami-bin/PKGBUILD) extracts the x86_64 Debian release asset. After publishing that asset, fill in its SHA-256 checksum, verify the URL, and regenerate `.SRCINFO` with `makepkg --printsrcinfo > .SRCINFO`.
-
-### Flatpak
-
-The [Flatpak manifest](packaging/flatpak/io.github.qwerpik.origami.yml) uses GNOME 50. With the GNOME SDK, Rust and Node SDK extensions, and [flatpak-cargo-generator](https://github.com/flatpak/flatpak-builder-tools/tree/master/cargo) available, run from the repository root.
-
-```sh
-python3 /path/to/flatpak-cargo-generator.py Cargo.lock -o packaging/flatpak/cargo-sources.json
-flatpak-builder --user --install-deps-from=flathub --force-clean flatpak-build packaging/flatpak/io.github.qwerpik.origami.yml
-```
-
-The generator pins the crate downloads so Cargo and Trunk can run offline inside the build sandbox. Regenerate the file when `Cargo.lock` changes. Keep the WASM standard library in the manifest in sync with the Rust SDK extension and the wasm-bindgen download in sync with `Cargo.lock`. For Flathub submission, replace the local source directory with a pinned release source and add hosted screenshots to the AppStream metadata. The sandbox stores its profile separately under `~/.var/app/io.github.qwerpik.origami/`.
-
-### Android builds
-
-Install JDK 17 and the Android SDK command-line tools. Set `JAVA_HOME` to the JDK and `ANDROID_HOME` to the SDK. The release targets API 36 and supports Android 7.0 (API 24) and later on arm64 and x86_64.
-
-```sh
-export PATH="$JAVA_HOME/bin:$PATH"
-export NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
-"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses
-"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-  'platform-tools' 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
-rustup target add aarch64-linux-android x86_64-linux-android
-npx -y @tauri-apps/cli@2.12.4 android build --aab --apk --target aarch64 x86_64
-```
-
-The AAB and APK are under `src-tauri/gen/android/app/build/outputs/`. Release builds are unsigned by default. For local testing, add `--debug --apk` and omit `--aab` to build a debug-signed APK. The Play package is `io.github.qwerpik.origami`. Update `bundle.android.versionCode` for each Play release using `major * 1000000 + minor * 1000 + patch` (7000 for v0.7.0).
-
-For Google Play, create an upload key outside the checkout and keep a backup.
-
-```sh
-packaging/android/make-upload-key.sh /private/path/origami-upload.p12
-```
-
-Set `ORIGAMI_KEYSTORE`, `ORIGAMI_KEYSTORE_PASSWORD`, `ORIGAMI_KEY_ALIAS`, and `ORIGAMI_KEY_PASSWORD`. Alternatively, put `storeFile`, `storePassword`, `keyAlias`, and `keyPassword` in the ignored `src-tauri/gen/android/keystore.properties`. Use the same password for both password fields with the PKCS12 key from the script. Rebuild and upload the signed AAB to a Play Console test track using [Play App Signing](https://developer.android.com/studio/publish/app-signing#app-signing-google-play). R8 is disabled because the app uses Java/Kotlin methods and classes through JNI and reflection.
-
-The [release workflow](.github/workflows/release.yml) builds these five Android, Linux, and Windows artifacts on a `v*` tag and attaches them to a draft GitHub release. To enable Android signing in CI, configure `ORIGAMI_KEYSTORE_BASE64` with the base64-encoded keystore and set the three password and alias secrets above.
-
-## Layout
-
-| Path | What |
-|---|---|
-| `src/` | Interface (Leptos, compiled to WebAssembly) |
-| `src-tauri/src/maildir.rs` | Reading a Maildir, MIME parsing, flags, conversations, the header cache |
-| `src-tauri/src/send.rs` | Drafts, replies, forwards, sending over SMTP |
-| `src-tauri/src/index.rs` | Full-text search (tantivy) |
-| `src-tauri/src/fetch.rs`, `pop3.rs`, `imap_fetch.rs`, `store.rs` | Checking mail over POP3 or IMAP and storing it |
-| `src-tauri/src/imap_sync.rs`, `imap_sync/` | IMAP UID mappings, server reconciliation and the offline queue |
-| `src-tauri/src/watch.rs` | Watching the Maildir for changes |
-| `src-tauri/src/import.rs` | Finding and copying Evolution and Thunderbird mail |
-| `src-tauri/src/config.rs`, `secrets.rs`, `desktop.rs` | Settings, keyring, the desktop's look |
-| `src/onboarding.rs`, `src/tour.rs` | First run and the tour |
-| `src/settings.rs`, `src/keys.rs` | Settings and keyboard shortcuts |
-| `src/compose.rs` | Writing a message |
-| `styles/tokens.css` | Fallback colours, shapes, springs and type; generated by `design/tokens.py` |
-| `styles/material.css` | Material 3 Expressive components (`gm-*` classes) |
-| `styles/app.css` | App layout |
-
-## Privacy
-
-Origami collects nothing and talks only to your own mail servers (and to websites when you open a link or allow pictures). The full policy, as Google Play asks for it, is in [PRIVACY.md](PRIVACY.md).
+</details>
 
 ## Licence
 
-Origami is free software: you can use, study, share and change it under the [GNU Affero General Public License, version 3 only](LICENSE). If you share a changed version, or run one for others over a network, you have to publish its source under the same licence. The name and the icon are not part of the licence; see [TRADEMARKS.md](TRADEMARKS.md). Copyright © 2026 qwerpik.
+Origami is free software under the [GNU Affero General Public License, version 3 only](LICENSE). If you share a changed version, or run one for others over a network, you have to publish its source under the same licence. The name and the icon stay with the project; see [TRADEMARKS.md](TRADEMARKS.md). Copyright © 2026 qwerpik.
 
 ## Credits
 
