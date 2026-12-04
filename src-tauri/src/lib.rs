@@ -2,6 +2,7 @@
 mod android;
 mod config;
 mod desktop;
+mod discovery;
 mod fetch;
 mod imap_fetch;
 mod imap_sync;
@@ -129,33 +130,30 @@ async fn test_account(
 }
 
 #[tauri::command]
+async fn discover_account(
+    address: String,
+    name: String,
+    password: String,
+    progress: tauri::ipc::Channel<discovery::Progress>,
+) -> Result<config::Account, discovery::Failure> {
+    discovery::discover(&address, name, password, |state| {
+        let _ = progress.send(state);
+    }).await
+}
+
+#[tauri::command]
+async fn check_account_password(account: config::Account, password: String) -> Result<(), discovery::Failure> {
+    discovery::check_password(account, password).await
+}
+
+#[tauri::command]
 async fn finish_setup(app: AppHandle, request: SetupRequest) -> Result<import::Imported, String> {
     blocking(move || {
-        let mut account = request.account.clone();
-        if let Some(account) = &mut account {
-            let password = password_for(request.password.clone(), request.evolution.as_deref(), &account.address)?;
-            secrets::store(&account.address, &password)?;
-            let id = uuid::Uuid::new_v4();
-            account.id = Some(id);
-            let occupied = config::get()?.accounts.into_iter().map(|a| a.store).collect();
-            account.store = config::reserve_store(&config::data_dir(), id, &occupied, true).map_err(|e| e.to_string())?;
-        }
-        let imported = match &account {
-            Some(a) => import::import(a, &request.import)?,
-            None => Default::default(),
-        };
-        if request.stop_evolution
-            && let Some(source) = &request.evolution
-        {
-            import::disable_evolution(source)?;
-        }
-        config::update(|c| {
-            c.accounts = account.into_iter().collect();
-            c.maildir = request.maildir.as_deref().map(str::trim).filter(|m| !m.is_empty()).map(expand_home);
-            c.look.theme = request.theme;
-        })?;
         #[cfg(target_os = "android")]
-        if request.account.is_some() {
+        let has_account = request.account.is_some();
+        let imported = persist_setup(request, secrets::store)?;
+        #[cfg(target_os = "android")]
+        if has_account {
             request_notifications(&app);
         }
         watch_all(app);
@@ -163,6 +161,32 @@ async fn finish_setup(app: AppHandle, request: SetupRequest) -> Result<import::I
         Ok(imported)
     })
     .await
+}
+
+fn persist_setup(request: SetupRequest, store_password: impl FnOnce(&str, &str) -> Result<(), String>) -> Result<import::Imported, String> {
+    let mut account = request.account;
+    let imported = if let Some(account) = &mut account {
+        let password = password_for(request.password, request.evolution.as_deref(), &account.address)?;
+        store_password(&account.address, &password)?;
+        let id = uuid::Uuid::new_v4();
+        account.id = Some(id);
+        let occupied = config::get()?.accounts.into_iter().map(|a| a.store).collect();
+        account.store = config::reserve_store(&config::data_dir(), id, &occupied, true).map_err(|e| e.to_string())?;
+        import::import(account, &request.import)?
+    } else {
+        Default::default()
+    };
+    if request.stop_evolution
+        && let Some(source) = &request.evolution
+    {
+        import::disable_evolution(source)?;
+    }
+    config::update(|c| {
+        c.accounts = account.into_iter().collect();
+        c.maildir = request.maildir.as_deref().map(str::trim).filter(|m| !m.is_empty()).map(expand_home);
+        c.look.theme = request.theme;
+    })?;
+    Ok(imported)
 }
 
 #[tauri::command]
@@ -713,6 +737,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             setup_state,
             test_account,
+            discover_account,
+            check_account_password,
             finish_setup,
             get_settings,
             set_webview_language,
