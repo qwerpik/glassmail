@@ -99,6 +99,7 @@ The liquid-glass look is replaced (glass's own items under Design polish are dro
 
 - [x] OpenPGP: a key per account (made here or imported), people's keys from Autocrypt or a file, PGP/MIME and inline messages decrypted, signatures checked, mail sent encrypted and signed when everyone has a key; works with GnuPG both ways
 - [x] Two-way IMAP sync for read status, stars, replied flags, folders and deletions, with an offline queue and a copy-only switch per account
+- [x] Email-and-password setup with automatic server discovery, plus simple Settings with an Advanced switch
 
 ## Design polish (alongside)
 
