@@ -20,6 +20,9 @@
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
 
-# The Android plugin is loaded by name from Rust and invoked by reflection.
+# The Android plugin and background mail check classes are invoked through JNI/reflection.
 -keep class io.github.qwerpik.glassmail.PlatformPlugin { *; }
 -keep class io.github.qwerpik.glassmail.PlatformPlugin$* { *; }
+-keep class io.github.qwerpik.glassmail.CredentialStore { *; }
+-keep class io.github.qwerpik.glassmail.MailCheckBridge { *; }
+-keep class io.github.qwerpik.glassmail.MailCheckWorker { *; }

@@ -4,9 +4,6 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
-import android.util.AtomicFile
 import android.util.Base64
 import androidx.core.content.FileProvider
 import app.tauri.annotation.Command
@@ -18,11 +15,6 @@ import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import java.io.File
 import java.security.KeyStore
-import java.security.MessageDigest
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 
@@ -43,70 +35,42 @@ class PlatformPlugin(private val activity: Activity) : Plugin(activity) {
     @InvokeArg
     class DocumentArgs { lateinit var uri: String }
 
-    private val keyAlias = "glassmail-passwords"
-    private val cipherName = "AES/GCM/NoPadding"
-
-    private fun keyStore() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-
-    private fun createKey(): SecretKey {
-        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-        generator.init(KeyGenParameterSpec.Builder(keyAlias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(256)
-            .build())
-        return generator.generateKey()
+    @InvokeArg
+    class ScheduleArgs {
+        var enabled: Boolean = false
+        var intervalMinutes: Long = 15
     }
 
-    private fun passwordFile(address: ByteArray): AtomicFile {
-        val name = MessageDigest.getInstance("SHA-256").digest(address).joinToString("") { "%02x".format(it) }
-        val dir = File(activity.noBackupFilesDir, "credentials")
-        return AtomicFile(File(dir, name))
-    }
-
-    @Synchronized
     @Command
     fun storePassword(invoke: Invoke) {
         try {
             val args = invoke.parseArgs(PasswordArgs::class.java)
-            val address = args.address.toByteArray()
-            val key = keyStore().getKey(keyAlias, null) as? SecretKey ?: createKey()
-            val cipher = Cipher.getInstance(cipherName)
-            cipher.init(Cipher.ENCRYPT_MODE, key)
-            cipher.updateAAD(address)
-            val encrypted = cipher.doFinal(args.password.toByteArray())
-            val file = passwordFile(address)
-            val output = file.startWrite()
-            try {
-                output.write(cipher.iv.size)
-                output.write(cipher.iv)
-                output.write(encrypted)
-                file.finishWrite(output)
-            } catch (error: Exception) {
-                file.failWrite(output)
-                throw error
-            }
+            CredentialStore.storePassword(activity, args.address, args.password)
             invoke.resolve()
         } catch (_: Exception) {
             invoke.reject("Couldn't save the password with Android Keystore")
         }
     }
 
-    @Synchronized
     @Command
     fun readPassword(invoke: Invoke) {
         try {
-            val address = invoke.parseArgs(AccountArgs::class.java).address.toByteArray()
-            val stored = passwordFile(address).readFully()
-            val key = keyStore().getKey(keyAlias, null) as SecretKey
-            val ivEnd = 1 + stored[0].toUByte().toInt()
-            val cipher = Cipher.getInstance(cipherName)
-            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, stored.copyOfRange(1, ivEnd)))
-            cipher.updateAAD(address)
-            val password = cipher.doFinal(stored, ivEnd, stored.size - ivEnd).toString(Charsets.UTF_8)
+            val address = invoke.parseArgs(AccountArgs::class.java).address
+            val password = CredentialStore.readPassword(activity, address)
             invoke.resolve(JSObject().put("password", password))
         } catch (_: Exception) {
             invoke.reject("Couldn't read the password from Android Keystore")
+        }
+    }
+
+    @Command
+    fun scheduleBackgroundCheck(invoke: Invoke) {
+        try {
+            val args = invoke.parseArgs(ScheduleArgs::class.java)
+            MailCheckScheduler.sync(activity.applicationContext, args.enabled, args.intervalMinutes)
+            invoke.resolve()
+        } catch (_: Exception) {
+            invoke.reject("Couldn't schedule background mail check")
         }
     }
 
