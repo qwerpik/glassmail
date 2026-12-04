@@ -633,7 +633,13 @@ fn Encryption(saved: RwSignal<Option<Settings>>) -> impl IntoView {
             report(r.map(|_| t("Key imported").into()));
         });
     };
-    let export = move |account: String| spawn_local(async move { report(api::openpgp_export(&account).await.map(|p| tf("Saved {}", &[&p]))) });
+    let export = move |account: String| spawn_local(async move {
+        match api::openpgp_export(&account, t("Save public key")).await {
+            Ok(Some(path)) => report(Ok(tf("Saved {}", &[&path]))),
+            Ok(None) => {}
+            Err(error) => report(Err(error)),
+        }
+    });
     let remove = move |account: String| {
         if removing.get_untracked().as_deref() != Some(account.as_str()) {
             removing.set(Some(account));

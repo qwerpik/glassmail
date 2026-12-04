@@ -613,8 +613,13 @@ pub async fn openpgp_import_secret(account: &str, path: &str, passphrase: &str) 
 }
 
 /// Saves the account's public key to Downloads; returns the path.
-pub async fn openpgp_export(account: &str) -> Result<String, String> {
-    call("openpgp_export", AccountArgs { account }).await
+pub async fn openpgp_export(account: &str, title: &str) -> Result<Option<String>, String> {
+    #[derive(Serialize)]
+    struct Args<'a> {
+        account: &'a str,
+        title: &'a str,
+    }
+    call("openpgp_export", Args { account, title }).await
 }
 
 pub async fn openpgp_remove(account: &str) -> Result<(), String> {
